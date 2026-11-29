@@ -2,7 +2,7 @@ export function parseCommand(text, prefix = ".") {
   if (typeof text !== "string" || !text.startsWith(prefix)) return null;
   const body = text.slice(prefix.length).trim();
   if (!body) return null;
-  const [rawName, ...args] = body.split(/\\s+/);
+  const [rawName, ...args] = body.split(/\s+/);
   return { name: rawName.toLowerCase(), args };
 }
 
@@ -16,7 +16,6 @@ export function createCommandHandler({ plugins, prefix, logger }) {
   return async function handleCommand(context) {
     const parsed = parseCommand(context.text, context.prefix || prefix);
     if (!parsed) {
-      // Stateful plugins may consume a plain-text reply (for example, a numbered selection).
       for (const plugin of plugins) {
         if (typeof plugin.handleMessage !== "function") continue;
         try {
