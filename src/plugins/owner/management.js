@@ -15,7 +15,7 @@ export default {
   aliases: ["restart", "shutdown", "setprefix", "block", "unblock", "broadcast", "enable", "disable"],
   category: "owner",
   description: "Owner controls: mode, restart, shutdown, prefix and access management",
-  async execute({ reply, args, command, isOwner, config, sock, chat }) {
+  async execute({ reply, args, command, isOwner, config }) {
     if (!isOwner) return reply("⛔ This command is restricted to the bot owner.");
     const settings = await readSettings(config.dataDir);
     if (command === "mode") {
@@ -34,7 +34,13 @@ export default {
       return reply((command === "block" ? "🚫 Blocked " : "✅ Unblocked ") + number + ".");
     }
     if (command === "setprefix") {
-      return reply("Prefix changes need a bot restart and a PREFIX environment setting. Update it in the GitHub Actions workflow secrets/variables, then start a new run.");
+      const next = args[0] || "";
+      if (!next || next.length > 4 || /\s/.test(next)) {
+        return reply("Usage: .setprefix !\nChoose 1–4 non-space characters. Current prefix: " + (settings.prefix || config.prefix));
+      }
+      settings.prefix = next;
+      await saveSettings(config.dataDir, settings);
+      return reply("✅ Prefix changed to *" + next + "* and saved. You can use it immediately; it will persist across restarts on hosts with persistent storage.");
     }
     if (command === "plugins" || command === "enable" || command === "disable") {
       return reply("🧩 Plugin controls are being wired into the plugin registry in the next implementation step.");
