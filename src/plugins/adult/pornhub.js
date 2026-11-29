@@ -169,9 +169,9 @@ export default {
         const thumbnail = selected.thumbnail || flashvars?.image_url || flashvars?.thumb;
         if (thumbnail && typeof thumbnail === "string" && /^https:\/\//i.test(thumbnail) &&
             (thumbnail.includes(".phncdn.com/") || thumbnail.includes(".pornhub.com/"))) {
-          await sock.sendMessage(chat, { image: { url: thumbnail }, caption: "🎬 *" + title + "*\n⏱️ Duration: " + duration });
+          await sock.sendMessage(chat, { image: { url: thumbnail }, caption: "🎬 *" + title + "*\n⏱️ Duration: " + duration + "\n🔗 Video URL: " + selected.url });
         } else {
-          await reply("🎬 *" + title + "*\n⏱️ Duration: " + duration);
+          await reply("🎬 *" + title + "*\n⏱️ Duration: " + duration + "\n🔗 Video URL: " + selected.url);
         }
         if (!qualities.length) {
           session.stage = "result";
@@ -197,7 +197,9 @@ export default {
       if (!quality) return reply("⚠️ Choose one of the quality numbers shown above.");
       sessions.delete(key);
       return reply("✅ Selected *" + quality + "p* for:\n🎬 " + session.selected.title +
-        "\n\n⏳ Quality selection is ready. The video-download adapter is not connected yet; I'll add it after the search and metadata flow is tested.");
+        "\n🔗 Video URL: " + session.selected.url +
+        "\n📥 MP4 URL: " + source.url +
+        "\n\n⏳ Download sending is not connected yet; this shows the extracted source link for now.");
     }
     return false;
   }
