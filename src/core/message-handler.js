@@ -1,4 +1,11 @@
 import { isOwner } from "./permissions.js";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+async function getSettings(dataDir) {
+  try { return JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return { mode: "public", blocked: [] }; throw error; }
+}
 
 function getText(message) {
   const m = message?.message;
@@ -14,16 +21,17 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const chat = msg.key.remoteJid;
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
-      // Allow commands sent by the linked account to itself (Message yourself),
-      // while keeping all other self-sent messages and non-owner messages ignored.
       const owner = isOwner(sender, config.ownerNumber);
       if (msg.key?.fromMe && !owner) continue;
       const text = getText(msg);
       if (!text.startsWith(config.prefix)) continue;
+      const settings = await getSettings(config.dataDir);
+      if (!owner && settings.blocked?.includes(sender)) continue;
+      if (!owner && settings.mode === "private") continue;
       const isGroup = chat.endsWith("@g.us");
       const limited = rateLimiter.check(chat + ":" + sender);
       const reply = async (content, options = {}) =>
-        sock.sendMessage(chat, { text: String(content) }, { quoted: msg, ...options });
+        sock.sendMessage(chat, { text: String(content), ...options }, { quoted: msg });
       if (!limited.allowed && !owner) {
         await reply("⏳ Please wait " + Math.ceil(limited.retryAfterMs / 1000) + "s before using another command.");
         continue;
