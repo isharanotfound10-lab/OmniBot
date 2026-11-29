@@ -15,7 +15,7 @@ export default {
   const bot=participants.find(p=>p.id===sock.user?.id||digits(p.id)===digits(sock.user?.id));
   const botAdmin=Boolean(bot?.admin);
   const data=await settingsFor(config.dataDir);data[chat] ||= {warnings:{},muted:false};
-  const state=data[chat];
+  const state=data[chat];state.warnings ||= {};
   const mentioned=msg?.message?.extendedTextMessage?.contextInfo?.mentionedJid||[];
   const quoted=msg?.message?.extendedTextMessage?.contextInfo||{};
   const target=mentioned[0]||quoted.participant;
