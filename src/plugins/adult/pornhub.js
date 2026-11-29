@@ -27,7 +27,7 @@ function safeVideoUrl(value) {
 function normalizeSearchText(value = "") {
   return cleanText(value).normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
 }
-function extractSearchResults(html, query = "") {
+export function extractSearchResults(html, query = "") {
   const results = [];
   const seen = new Set();
   const normalizedQuery = normalizeSearchText(query);
@@ -57,7 +57,7 @@ function extractSearchResults(html, query = "") {
   }
   return results;
 }
-function parseFlashvars(html) {
+export function parseFlashvars(html) {
   const scripts = [...String(html).matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]);
   for (const script of scripts) {
     const assignment = /(?:var\s+|window\.)?flashvars_\d+\s*=\s*/g;
