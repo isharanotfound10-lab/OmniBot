@@ -148,7 +148,7 @@ export default {
         mimetype: mimeType || "application/octet-stream",
         fileName,
         caption: "📥 *Downloaded by OmniBot*\n📄 " + fileName + "\n📦 " + formatSize(fileStat.size)
-      }, { quoted: msg });
+      }, { quoted: msg, mediaUploadTimeoutMs: 15 * 60 * 1000 });
 
       logger?.info?.({ fileName, bytes: fileStat.size, chat }, "Direct download sent");
     } catch (error) {
