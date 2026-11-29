@@ -1,6 +1,5 @@
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import path from "node:path";
 import { config } from "./config.js";
 import { startWhatsApp } from "./connection/whatsapp.js";
 import { loadPlugins } from "./core/plugin-loader.js";
@@ -14,18 +13,26 @@ async function main() {
     mkdir(config.dataDir, { recursive: true }),
     mkdir(config.tempDir, { recursive: true })
   ]);
+
   const pluginDir = fileURLToPath(new URL("./plugins/", import.meta.url));
   const plugins = await loadPlugins(pluginDir, logger);
   const commandHandler = createCommandHandler({ plugins, prefix: config.prefix, logger });
   const rateLimiter = new RateLimiter(config.commandCooldownMs);
+
   logger.info({ count: plugins.length, prefix: config.prefix }, "OmniBot initialized");
-  const onMessages = createMessageHandler({
-    sock: null,
-    commandHandler: context => commandHandler({ ...context, plugins, config }),
-    rateLimiter, config, logger
+
+  await startWhatsApp({
+    config,
+    createMessageHandler: sock => createMessageHandler({
+      sock,
+      commandHandler: context => commandHandler({ ...context, plugins, config }),
+      rateLimiter,
+      config,
+      logger
+    })
   });
-  await startWhatsApp({ config, onMessages });
 }
+
 main().catch(error => {
   logger.fatal({ err: error }, "OmniBot failed to start");
   process.exitCode = 1;
