@@ -19,7 +19,7 @@ export function createCommandHandler({ plugins, prefix, logger }) {
     const plugin = lookup.get(parsed.name);
     if (!plugin) return false;
     try {
-      await plugin.execute({ ...context, args: parsed.args, command: parsed.name });
+      await plugin.execute({ ...context, plugins, args: parsed.args, command: parsed.name });
     } catch (error) {
       logger.error({ err: error, command: parsed.name }, "Command failed");
       await context.reply("❌ That command failed. Please try again later.");

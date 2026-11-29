@@ -1,78 +1,97 @@
-const descriptions = {
-  help: "Open this command guide", menu: "Open this command guide", commands: "Open this command guide",
-  ping: "Check if the bot is working", p: "Check if the bot is working",
-  runtime: "See how long the bot has been running", uptime: "See how long the bot has been running",
-  alive: "See if the bot is online", status: "See if the bot is online",
-  about: "Learn what this bot can do", owner: "See who owns this bot",
-  plugins: "See the bot's tools (bot owner only)", pluginlist: "See the bot's tools (bot owner only)",
-  mode: "Let everyone use the bot, or only the owner",
-  restart: "Stop the bot so you can start it again", shutdown: "Turn the bot off",
-  setprefix: "Change the symbol used before commands",
-  block: "Stop someone from using the bot", unblock: "Let someone use the bot again",
-  broadcast: "Send a message to people who agreed to receive it (not ready yet)",
-  enable: "Turn a bot tool on (not ready yet)", disable: "Turn a bot tool off (not ready yet)",
-  groupinfo: "See this group's name and member count", admins: "See who the group admins are",
-  tagall: "Mention everyone in the group", hidetag: "Send a message without listing names",
-  kick: "Remove someone from the group", add: "Invite a phone number to the group",
-  promote: "Make a group member an admin", demote: "Remove someone's admin role",
-  welcome: "Send a hello to new members (not ready yet)", goodbye: "Say goodbye when someone leaves (not ready yet)",
-  shortlink: "Make a long web link shorter", qr: "Make a QR picture from words or a link",
-  calc: "Work out a maths sum", translate: "Change words into another language",
-  sticker: "Turn a picture or video into a sticker (not ready yet)",
-  toimg: "Turn a sticker into a picture (not ready yet)",
-  tomp3: "Save the sound from a video (not ready yet)",
-  toaudio: "Save the sound from a video (not ready yet)"
-};
-const sections = {
-  basic: { title: "🌟 BASIC", intro: "Little things you can ask me to do" },
-  general: { title: "💬 EVERYDAY", intro: "Helpful commands for everyone" },
-  owner: { title: "👑 BOT OWNER", intro: "Only the person who owns OmniBot can use these" },
-  group: { title: "👥 GROUP FUN", intro: "Use these inside a WhatsApp group" },
-  utility: { title: "🧰 USEFUL TOOLS", intro: "Handy tools for everyday jobs" }
-};
+const section=(title,rows)=>"\n┏━━━━━━━━━━━━━━━━━━━━┓\n┃ "+title+" ┃\n┗━━━━━━━━━━━━━━━━━━━━┛\n"+rows.join("\n")+"\n";
 export default {
-  name: "help", aliases: ["menu", "commands"], category: "general",
-  description: "Show a friendly guide to all commands", usage: ".menu",
-  async execute({ reply, plugins, config, prefix }) {
-    const activePrefix = prefix || config.prefix || ".";
-    const groups = new Map();
-    for (const plugin of plugins) {
-      const category = plugin.category || "other";
-      if (!groups.has(category)) groups.set(category, []);
-      groups.get(category).push(plugin);
-    }
-    const lines = [
-      "╭━━━━━━━━━━━━━━━━━━╮",
-      "      🤖 *" + config.botName.toUpperCase() + "*",
-      "       ✨ *COMMAND MENU*",
-      "╰━━━━━━━━━━━━━━━━━━╯",
-      "👋 Hello! Pick a command and send it to me.",
-      "⌨️ Command symbol: *" + activePrefix + "*",
-      "━━━━━━━━━━━━━━━━━━"
-    ];
-    for (const [category, items] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
-      const section = sections[category] || { title: "📌 " + category.toUpperCase(), intro: "Commands you can use" };
-      lines.push("", "*" + section.title + "*", "_" + section.intro + "_", "");
-      for (const plugin of items.sort((a, b) => a.name.localeCompare(b.name))) {
-        const names = [plugin.name, ...(plugin.aliases || [])];
-        const commandNames = names.map(name => activePrefix + name).join(" / ");
-        const description = descriptions[plugin.name] || descriptions[names[1]] || plugin.description || "Use this bot tool";
-        lines.push("🔹 *" + commandNames + "*", "   ↳ " + description);
-      }
-    }
-    lines.push(
-      "",
-      "━━━━━━━━━━━━━━━━━━",
-      "💡 *HOW TO USE*",
-      "Just type the command and add what it asks for.",
-      "🧮 Example: *" + activePrefix + "calc 5 + 5*",
-      "",
-      "🔒 *Bot owner* means the person whose number is set in the bot settings. Being a WhatsApp group owner alone does not unlock these commands.",
-      "👥 Group commands must be used inside a group. Some need the bot to be a group admin.",
-      "🛠️ Commands marked *(not ready yet)* are still being built.",
-      "",
-      "💜 Have fun using " + config.botName + "!"
-    );
-    await reply(lines.join("\n"));
-  }
+ name:"help",aliases:["menu","commands"],category:"general",description:"Show all OmniBot commands",
+ async execute({reply,config,prefix}) {
+  const p=prefix||config.prefix||".";
+  const basic=[
+   "✅ *"+p+"alive* — Bot online?",
+   "✅ *"+p+"status* — Bot online?",
+   "ℹ️ *"+p+"about* — About the bot",
+   "👑 *"+p+"owner* — Who owns the bot?"
+  ];
+  const everyday=[
+   "📋 *"+p+"help* — Show menu",
+   "📋 *"+p+"menu* — Show menu",
+   "📋 *"+p+"commands* — Show menu",
+   "📶 *"+p+"ping* — Bot working?",
+   "📶 *"+p+"p* — Bot working?",
+   "⏱️ *"+p+"runtime* — Bot uptime",
+   "⏱️ *"+p+"uptime* — Bot uptime"
+  ];
+  const group=[
+   "📊 *"+p+"groupinfo* — Name & members",
+   "🛡️ *"+p+"admins* — See admins",
+   "📣 *"+p+"tagall* — Mention all",
+   "👻 *"+p+"hidetag* — Hidden tag",
+   "🚪 *"+p+"kick* — Remove member",
+   "➕ *"+p+"add* — Add number",
+   "⬆️ *"+p+"promote* — Make admin",
+   "⬇️ *"+p+"demote* — Remove admin",
+   "⚠️ *"+p+"warn* — Warn member",
+   "📋 *"+p+"warnings* — View warnings",
+   "🔇 *"+p+"mute* — Mute bot commands here",
+   "🔔 *"+p+"unmute* — Unmute bot commands",
+   "🔒 *"+p+"lock* — Admins send messages",
+   "🔓 *"+p+"unlock* — Everyone can send",
+   "🗑️ *"+p+"delete* — Delete bot's replied message",
+   "✏️ *"+p+"groupname* — Change group name",
+   "📝 *"+p+"groupdesc* — Change group description",
+   "👋 *"+p+"welcome* — Welcome message info",
+   "👋 *"+p+"goodbye* — Goodbye message info",
+   "⚙️ *"+p+"setwelcome* — Set welcome message",
+   "⚙️ *"+p+"setgoodbye* — Set goodbye message"
+  ];
+  const owner=[
+   "🔀 *"+p+"mode* — Public / Private",
+   "🔄 *"+p+"restart* — Restart bot",
+   "⏻ *"+p+"shutdown* — Turn off bot",
+   "✏️ *"+p+"setprefix* — Change prefix",
+   "🚫 *"+p+"block* — Block user",
+   "✅ *"+p+"unblock* — Unblock user",
+   "📢 *"+p+"broadcast* — Broadcast (not ready)",
+   "🟢 *"+p+"enable* — Enable plugin (not ready)",
+   "🔴 *"+p+"disable* — Disable plugin (not ready)",
+   "🧩 *"+p+"plugins* — Loaded tools",
+   "🧩 *"+p+"pluginlist* — Loaded tools",
+   "🏷️ *"+p+"setname* — Change bot profile name",
+   "📝 *"+p+"setbio* — Change bot profile bio",
+   "🖼️ *"+p+"setpp* — Change bot profile picture",
+   "🛠️ *"+p+"maintenance* — Maintenance on/off",
+   "🛡️ *"+p+"antidelete* — Anti-delete on/off",
+   "📖 *"+p+"autoread* — Auto-read on/off"
+  ];
+  const useful=[
+   "🔗 *"+p+"shortlink* — Shorten link",
+   "📷 *"+p+"qr* — Make QR code",
+   "🧮 *"+p+"calc* — Maths sum",
+   "🌍 *"+p+"translate* — Translate text",
+   "🆔 *"+p+"jid* — Show chat/member JID",
+   "📨 *"+p+"forward* — Forward replied message",
+   "📥 *"+p+"download* — Download a direct link to this chat (owner only)",
+   "🌦️ *"+p+"weather* — Current weather",
+   "🕒 *"+p+"time* — Time in a time zone",
+   "📖 *"+p+"define* — Word definition",
+   "📚 *"+p+"wiki* — Wikipedia summary",
+   "🖼️ *"+p+"sticker* — Make sticker (not ready)",
+   "🖼️ *"+p+"toimg* — Sticker to picture (not ready)",
+   "🎵 *"+p+"tomp3* — Video to audio (not ready)",
+   "🎵 *"+p+"toaudio* — Video to audio (not ready)"
+  ];
+  const fun=[
+   "😂 *"+p+"joke* — Random joke",
+   "💭 *"+p+"quote* — Random quote",
+   "🧠 *"+p+"fact* — Random fact",
+   "💘 *"+p+"ship* — Compatibility game",
+   "🎱 *"+p+"8ball* — Ask the magic 8-ball",
+   "🪙 *"+p+"coinflip* — Flip a coin"
+  ];
+  const text="╔════════════════════╗\n║ 🤖  *OMNIBOT*  🤖 ║\n╚════════════════════╝\n⚡ Type a command • Prefix: *"+p+"*\n"+
+   section("💚 BASIC 💚",basic)+
+   section("🛠️ EVERYDAY TOOLS 🛠️",everyday)+
+   section("👥 GROUP TOOLS 👥",group)+
+   section("🔒 OWNER ONLY 🔒",owner)+
+   section("🎉 FUN & USEFUL 🎉",useful.concat(fun))+
+   "\n━━━━━━━━━━━━━━━━━━━━\n💡 Replace the dot with your current prefix.\n🔒 Owner commands work only for the configured bot owner.\n⭐ *Items marked “not ready” are still being developed.*";
+  return reply(text);
+ }
 };
