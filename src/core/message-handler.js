@@ -10,14 +10,17 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
   return async function onMessage({ messages, type }) {
     if (type !== "notify") return;
     for (const msg of messages || []) {
-      if (!msg.message || msg.key?.fromMe || msg.key?.remoteJid === "status@broadcast") continue;
+      if (!msg.message || msg.key?.remoteJid === "status@broadcast") continue;
       const chat = msg.key.remoteJid;
-      const senderJid = msg.key.participant || chat;
+      const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
+      // Allow commands sent by the linked account to itself (Message yourself),
+      // while keeping all other self-sent messages and non-owner messages ignored.
+      const owner = isOwner(sender, config.ownerNumber);
+      if (msg.key?.fromMe && !owner) continue;
       const text = getText(msg);
       if (!text.startsWith(config.prefix)) continue;
       const isGroup = chat.endsWith("@g.us");
-      const owner = isOwner(sender, config.ownerNumber);
       const limited = rateLimiter.check(chat + ":" + sender);
       const reply = async (content, options = {}) =>
         sock.sendMessage(chat, { text: String(content) }, { quoted: msg, ...options });
