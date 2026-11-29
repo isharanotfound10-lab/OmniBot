@@ -123,7 +123,7 @@ export default {
         session.stage = "result";
         session.updatedAt = Date.now();
         return reply("❌ Couldn't inspect this video with yt-dlp. It may be unavailable or restricted.\n" +
-          String(error?.message || "").slice(0, 220) +
+          String(error?.message || "").slice(0, 520) +
           "\n↩️ Select another result (1–" + session.results.length + ").");
       }
     }
