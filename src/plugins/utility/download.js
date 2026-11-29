@@ -137,24 +137,20 @@ export default {
   name: "download",
   aliases: [],
   category: "utility",
-  description: "Download a direct file link and send it back to this chat",
+  description: "Download one or more direct file links sequentially and send them back to this chat",
   async execute({ sock, chat, msg, args, reply, isOwner, config, logger }) {
-    const input = args.join(" ").trim();
-    if (!input) return reply("📥 *How to use:* .download <direct download link>\\nExample: .download https://example.com/file.mp4\\n\\nThe file will be sent back to this chat.");
+    const inputs = args.join(" ").split(",").map(value => value.trim()).filter(Boolean);
+    if (!inputs.length) return reply("📥 *How to use:* .download <direct link 1>,<direct link 2>\nExample: .download https://example.com/file1.mp4,https://example.com/file2.mp4\n\nLinks are downloaded and sent one at a time.");
+    if (inputs.length > 10) return reply("⚠️ You can queue up to 10 links in one .download command.");
     if (!isOwner) return reply("🔒 For now, .download is owner-only because large downloads use GitHub Actions storage and bandwidth.");
-    if (downloadInProgress) return reply("⏳ Another download is already running. Please wait until it finishes.");
+    if (downloadInProgress) return reply("⏳ Another download batch is already running. Please wait until it finishes.");
     downloadInProgress = true;
 
-    let workDir;
-    let progressTimer;
     let statusMessage;
     let statusBusy = false;
     let statusEditingAvailable = true;
-    let downloaded = 0;
-    let totalBytes = 0;
-
-    const updateStatus = async (text, { log = false } = {}) => {
-      if (log) logger?.info?.({ downloadedBytes: downloaded, totalBytes }, text);
+    const updateStatus = async (text, logData = {}) => {
+      logger?.info?.(logData, text);
       if (!statusMessage?.key?.id || !statusEditingAvailable || statusBusy) return;
       statusBusy = true;
       try {
@@ -167,82 +163,109 @@ export default {
       }
     };
 
+    let succeeded = 0;
+    const failures = [];
     try {
-      const maxMb = Math.min(Math.max(Number(config?.maxDownloadMb) || 4096, 1), 4096);
-      const maxBytes = maxMb * 1024 * 1024;
       statusMessage = await sock.sendMessage(chat, {
-        text: "⏬ *Download started*\\nI'm fetching the direct link on this GitHub Actions runner. Progress will update about every 10 seconds."
+        text: `⏬ *Download batch started*\n📦 ${inputs.length} file(s) queued. I'll download and send them sequentially.`
       }, { quoted: msg });
 
-      const response = await fetchDirectFile(input);
-      totalBytes = Number(response.headers.get("content-length") || 0);
-      if (totalBytes > maxBytes) {
-        await response.body.cancel().catch(() => {});
-        throw new Error("That file is " + formatSize(totalBytes) + ", above the current " + maxMb + " MB limit.");
-      }
-      const mimeType = (response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
-      if (mimeType === "text/html" || mimeType === "application/json") {
-        await response.body.cancel().catch(() => {});
-        throw new Error("The link returned a web page or JSON response, not a direct file. Use a link that starts the file download.");
-      }
+      for (let index = 0; index < inputs.length; index++) {
+        const input = inputs[index];
+        let workDir;
+        let progressTimer;
+        let downloaded = 0;
+        let totalBytes = 0;
+        const itemLabel = `File ${index + 1}/${inputs.length}`;
 
-      workDir = await mkdtemp(path.join(config.tempDir, "omnibot-download-"));
-      const fileName = filenameFrom(response, input);
-      const filePath = path.join(workDir, fileName);
-      const limiter = new Transform({
-        transform(chunk, encoding, callback) {
-          downloaded += chunk.length;
-          if (downloaded > maxBytes) return callback(new Error("The file exceeded the " + maxMb + " MB download limit."));
-          callback(null, chunk);
+        try {
+          await updateStatus(`⏬ *${itemLabel}: Downloading*\n🔗 ${input.slice(0, 180)}\nProgress updates every 10 seconds.`, { file: index + 1, totalFiles: inputs.length });
+          const maxMb = Math.min(Math.max(Number(config?.maxDownloadMb) || 4096, 1), 4096);
+          const maxBytes = maxMb * 1024 * 1024;
+          const response = await fetchDirectFile(input);
+          totalBytes = Number(response.headers.get("content-length") || 0);
+          if (totalBytes > maxBytes) {
+            await response.body.cancel().catch(() => {});
+            throw new Error("That file is " + formatSize(totalBytes) + ", above the current " + maxMb + " MB limit.");
+          }
+          const mimeType = (response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
+          if (mimeType === "text/html" || mimeType === "application/json") {
+            await response.body.cancel().catch(() => {});
+            throw new Error("The link returned a web page or JSON response, not a direct file. Use a direct file-download link.");
+          }
+
+          workDir = await mkdtemp(path.join(config.tempDir, "omnibot-download-"));
+          const fileName = filenameFrom(response, input);
+          const filePath = path.join(workDir, fileName);
+          const limiter = new Transform({
+            transform(chunk, encoding, callback) {
+              downloaded += chunk.length;
+              if (downloaded > maxBytes) return callback(new Error("The file exceeded the " + maxMb + " MB download limit."));
+              callback(null, chunk);
+            }
+          });
+
+          progressTimer = setInterval(() => {
+            const current = (downloaded / 1_000_000).toFixed(1);
+            let line;
+            if (totalBytes > 0) {
+              const totalMb = (totalBytes / 1_000_000).toFixed(1);
+              const percent = Math.min(100, (downloaded / totalBytes) * 100).toFixed(1);
+              line = `⬇️ *${itemLabel}: ${current} / ${totalMb} MB (${percent}%)*`;
+            } else {
+              line = `⬇️ *${itemLabel}: ${current} MB downloaded* (server didn't provide total size)`;
+            }
+            void updateStatus(line, { file: index + 1, downloadedBytes: downloaded, totalBytes });
+          }, PROGRESS_INTERVAL_MS);
+          progressTimer.unref?.();
+
+          await pipeline(Readable.fromWeb(response.body), limiter, createWriteStream(filePath, { flags: "wx" }));
+          clearInterval(progressTimer);
+          progressTimer = undefined;
+          if (!downloaded) throw new Error("The server returned an empty file.");
+
+          const fileStat = await stat(filePath);
+          const parts = await splitIfNeeded(filePath, fileName, workDir, fileStat.size);
+          await updateStatus(`✅ *${itemLabel}: Download complete*\n📦 ${formatSize(fileStat.size)}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length });
+
+          for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+            const part = parts[partIndex];
+            const partCaption = parts.length > 1
+              ? `📥 *OmniBot file part ${partIndex + 1}/${parts.length}*\n📄 ${part.fileName}\n📦 ${formatSize(part.size)}\nCombine the parts in order to reconstruct the original file.`
+              : `📥 *Downloaded by OmniBot*\n📄 ${part.fileName}\n📦 ${formatSize(part.size)}`;
+
+            await updateStatus(`📤 *${itemLabel}: Uploading part ${partIndex + 1}/${parts.length}*\n📦 ${formatSize(part.size)}\nI'll confirm each part when it finishes uploading.`, { file: index + 1, part: partIndex + 1, totalParts: parts.length });
+            await sock.sendMessage(chat, {
+              document: { url: part.filePath },
+              mimetype: mimeType || "application/octet-stream",
+              fileName: part.fileName,
+              caption: partCaption
+            }, { quoted: msg, mediaUploadTimeoutMs: 60 * 60 * 1000 });
+            await updateStatus(`✅ *${itemLabel}: Sent part ${partIndex + 1}/${parts.length}*`, { file: index + 1, part: partIndex + 1, totalParts: parts.length });
+          }
+
+          succeeded++;
+          logger?.info?.({ fileName, bytes: fileStat.size, parts: parts.length, chat, fileIndex: index + 1 }, "Direct download sent");
+        } catch (error) {
+          const reason = String(error?.message || "Unknown error").slice(0, 220);
+          failures.push({ index: index + 1, reason });
+          logger?.error?.({ err: error, chat, fileIndex: index + 1 }, "Direct download failed; continuing with next link");
+          await updateStatus(`❌ *${itemLabel} failed*\n${reason}\n⏭️ Moving to the next link...`, { file: index + 1, failed: true });
+        } finally {
+          if (progressTimer) clearInterval(progressTimer);
+          if (workDir) await rm(workDir, { recursive: true, force: true }).catch(error =>
+            logger?.warn?.({ err: error }, "Could not remove temporary download")
+          );
         }
-      });
-
-      progressTimer = setInterval(() => {
-        const line = progressText(downloaded, totalBytes);
-        void updateStatus(line, { log: true });
-      }, PROGRESS_INTERVAL_MS);
-      progressTimer.unref?.();
-
-      await pipeline(Readable.fromWeb(response.body), limiter, createWriteStream(filePath, { flags: "wx" }));
-      clearInterval(progressTimer);
-      progressTimer = undefined;
-      if (!downloaded) throw new Error("The server returned an empty file.");
-
-      const fileStat = await stat(filePath);
-      const parts = await splitIfNeeded(filePath, fileName, workDir, fileStat.size);
-      if (parts.length > 1) {
-        await updateStatus(`✅ *Download complete:* ${formatSize(fileStat.size)}\\n✂️ Split into ${parts.length} parts (up to 1 GB each). Starting WhatsApp uploads...`, { log: true });
-      } else {
-        await updateStatus(`✅ *Download complete:* ${formatSize(fileStat.size)}\\n📤 Sending ${fileName} to this chat now...`, { log: true });
       }
 
-      for (let index = 0; index < parts.length; index++) {
-        const part = parts[index];
-        const partCaption = parts.length > 1
-          ? `📥 *OmniBot file part ${index + 1}/${parts.length}*\\n📄 ${part.fileName}\\n📦 ${formatSize(part.size)}\\nCombine the parts in order to reconstruct the original file.`
-          : `📥 *Downloaded by OmniBot*\\n📄 ${part.fileName}\\n📦 ${formatSize(part.size)}`;
-
-        await updateStatus(`📤 *Uploading to WhatsApp:* part ${index + 1}/${parts.length}\\n📦 ${formatSize(part.size)}\\nBaileys does not expose reliable byte-by-byte upload progress, so I'll confirm each part when it finishes.`, { log: true });
-
-        await sock.sendMessage(chat, {
-          document: { url: part.filePath },
-          mimetype: mimeType || "application/octet-stream",
-          fileName: part.fileName,
-          caption: partCaption
-        }, { quoted: msg, mediaUploadTimeoutMs: 60 * 60 * 1000 });
-
-        await updateStatus(`✅ *Sent part ${index + 1}/${parts.length}*\\n${parts.length > 1 ? "Continuing with the next part..." : "Your file has been delivered."}`, { log: true });
+      const summary = `🏁 *Download batch finished*\n✅ Successful: ${succeeded}/${inputs.length}\n❌ Failed: ${failures.length}/${inputs.length}`;
+      await updateStatus(summary, { succeeded, failed: failures.length, total: inputs.length });
+      if (failures.length) {
+        const details = failures.map(item => `• Link ${item.index}: ${item.reason}`).join("\n");
+        await reply(summary + "\n\n" + details.slice(0, 1200));
       }
-
-      logger?.info?.({ fileName, bytes: fileStat.size, parts: parts.length, chat }, "Direct download sent");
-    } catch (error) {
-      logger?.error?.({ err: error, chat }, "Direct download failed");
-      await reply("❌ *Download failed*\\n" + String(error?.message || "Unknown error").slice(0, 220));
     } finally {
-      if (progressTimer) clearInterval(progressTimer);
-      if (workDir) await rm(workDir, { recursive: true, force: true }).catch(error =>
-        logger?.warn?.({ err: error }, "Could not remove temporary download")
-      );
       downloadInProgress = false;
     }
   }
