@@ -27,48 +27,29 @@ function safeVideoUrl(value) {
 function normalizeSearchText(value = "") {
   return cleanText(value).normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
 }
-function extractElementAt(html, index, tag) {
-  const openPattern = new RegExp("<" + tag + "\\b[^>]*>", "gi");
-  let opening = null;
-  for (const match of html.slice(0, index).matchAll(openPattern)) opening = { index: match.index };
-  if (!opening) return "";
-  const tokenPattern = new RegExp("<\\/?"+ tag + "\\b[^>]*>", "gi");
-  tokenPattern.lastIndex = opening.index;
-  let depth = 0, match;
-  while ((match = tokenPattern.exec(html))) {
-    if (/^<\\//.test(match[0])) depth--;
-    else if (!/\\/\\s*>$/.test(match[0])) depth++;
-    if (depth === 0) return html.slice(opening.index, tokenPattern.lastIndex);
-  }
-  return "";
-}
 function extractSearchResults(html, query = "") {
   const results = [];
   const seen = new Set();
   const normalizedQuery = normalizeSearchText(query);
   const queryTokens = String(query).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const anchorPattern = /<a\\b[^>]*>[\\s\\S]*?<\\/a>/gi;
+  const anchorPattern = /<a\b[^>]*>[\s\S]*?<\/a>/gi;
   for (const match of html.matchAll(anchorPattern)) {
-    const opening = match[0].match(/^<a\\b[^>]*>/i)?.[0] || "";
+    const opening = match[0].match(/^<a\b[^>]*>/i)?.[0] || "";
     const url = safeVideoUrl(attr(opening, ["href"]));
     if (!url || seen.has(url)) continue;
-    const card = extractElementAt(html, match.index, "li") || extractElementAt(html, match.index, "div") || match[0];
-    if (/\\b(?:sponsored|promoted|advertisement|ad[-_ ]?slot)\\b/i.test(card.slice(0, 500))) continue;
     const title = attr(opening, ["title", "aria-label", "data-title"]) ||
-      attr(card, ["data-title", "data-video-title"]) ||
-      cleanText(match[0].replace(/^<a\\b[^>]*>/i, "").replace(/<\\/a>$/i, ""));
+      cleanText(match[0].replace(/^<a\b[^>]*>/i, "").replace(/<\/a>$/i, ""));
     const normalizedTitle = normalizeSearchText(title);
     const relevant = !normalizedQuery || normalizedTitle.includes(normalizedQuery) ||
       (queryTokens.length > 0 && queryTokens.every(token => normalizedTitle.includes(normalizeSearchText(token))));
     if (!title || title.length < 3 || !relevant) continue;
-    const thumbnailRaw = attr(card, ["data-thumb_url", "data-thumb", "data-src", "data-mediumthumb"]) ||
-      attr(match[0], ["data-thumb_url", "data-thumb", "data-src", "src"]);
+    const thumbnailRaw = attr(match[0], ["data-thumb_url", "data-thumb", "data-src", "src"]);
     let thumbnail = "";
     try {
       const parsed = new URL(thumbnailRaw, "https://www.pornhub.com");
       if (parsed.protocol === "https:" && (parsed.hostname.endsWith(".phncdn.com") || parsed.hostname === "phncdn.com" || parsed.hostname.endsWith(".pornhub.com"))) thumbnail = parsed.toString();
     } catch {}
-    const durationMatch = card.match(/(?:class=["'][^"']*duration[^"']*["'][^>]*>|data-duration=["'])([^<"']+)/i);
+    const durationMatch = match[0].match(/(?:class=["'][^"']*duration[^"']*["'][^>]*>|data-duration=["'])([^<"']+)/i);
     const duration = durationMatch ? cleanText(durationMatch[1]) : "";
     seen.add(url);
     results.push({ title: title.slice(0, 240), url, thumbnail, duration });
@@ -77,9 +58,9 @@ function extractSearchResults(html, query = "") {
   return results;
 }
 function parseFlashvars(html) {
-  const scripts = [...String(html).matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)].map(match => match[1]);
+  const scripts = [...String(html).matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]);
   for (const script of scripts) {
-    const assignment = /(?:var\\s+|window\\.)?flashvars_\\d+\\s*=\\s*/g;
+    const assignment = /(?:var\s+|window\.)?flashvars_\d+\s*=\s*/g;
     let match;
     while ((match = assignment.exec(script))) {
       const start = script.indexOf("{", assignment.lastIndex);
@@ -89,14 +70,14 @@ function parseFlashvars(html) {
         const ch = script[i];
         if (quote) {
           if (escaped) escaped = false;
-          else if (ch === "\\\\") escaped = true;
+          else if (ch === "\\") escaped = true;
           else if (ch === quote) quote = "";
           continue;
         }
         if (ch === '"' || ch === "'") { quote = ch; continue; }
         if (ch === "{") depth++;
         else if (ch === "}" && --depth === 0) {
-          const raw = script.slice(start, i + 1).replace(/,\\s*([}\\]])/g, "$1");
+          const raw = script.slice(start, i + 1).replace(/,\s*([}\]])/g, "$1");
           try { return JSON.parse(raw); } catch {}
           break;
         }
@@ -108,7 +89,7 @@ function parseFlashvars(html) {
 async function collectMp4Sources(flashvars, pageUrl) {
   const definitions = Array.isArray(flashvars?.mediaDefinitions) ? flashvars.mediaDefinitions : [];
   const results = [], seenUrls = new Set(), fetched = new Set();
-  const isJsonMediaUrl = value => /\\.json(?:\\?|$)/i.test(value) || /\\/video\\/get_media/i.test(value);
+  const isJsonMediaUrl = value => /\.json(?:\?|$)/i.test(value) || /\/video\/get_media/i.test(value);
   const isMp4Format = value => ["mp4", "mp4_qs"].includes(String(value || "mp4").toLowerCase());
   const add = item => {
     if (!item || typeof item.videoUrl !== "string" || !item.videoUrl || (item.format && !isMp4Format(item.format)) || isJsonMediaUrl(item.videoUrl)) return;
@@ -150,7 +131,7 @@ async function collectMp4Sources(flashvars, pageUrl) {
         }
       } catch {}
     }
-    if (isMp4Format(format) || /\\.mp4(?:\\?|$)/i.test(mediaUrl)) add(definition);
+    if (isMp4Format(format) || /\.mp4(?:\?|$)/i.test(mediaUrl)) add(definition);
   }
   results.sort((a, b) => b.quality - a.quality);
   const unique = [], seenQuality = new Set();
