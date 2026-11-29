@@ -9,7 +9,7 @@ import path from "node:path";
 let downloadInProgress = false;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
-const REQUEST_TIMEOUT_MS = 25 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
 
 function isPublicAddress(address) {
   const family = isIP(address);
@@ -148,7 +148,7 @@ export default {
         mimetype: mimeType || "application/octet-stream",
         fileName,
         caption: "📥 *Downloaded by OmniBot*\n📄 " + fileName + "\n📦 " + formatSize(fileStat.size)
-      }, { quoted: msg, mediaUploadTimeoutMs: 15 * 60 * 1000 });
+      }, { quoted: msg, mediaUploadTimeoutMs: 60 * 60 * 1000 });
 
       logger?.info?.({ fileName, bytes: fileStat.size, chat }, "Direct download sent");
     } catch (error) {
