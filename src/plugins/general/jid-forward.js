@@ -20,11 +20,11 @@ export default {
     }
     const target=jidFrom(args[0]);
     if(!target) return reply("📨 *How to use:* .forward 947XXXXXXXX\nYou can use a phone number, a personal JID, or a group JID ending in @g.us.");
-    if(target==="status@broadcast"||target===chat&&target.endsWith("@g.us")===false) return reply("⚠️ That destination is not allowed.");
+    if(target==="status@broadcast") return reply("⚠️ That destination is not allowed.");
     const quoted=info.quotedMessage;
     if(!quoted) return reply("↩️ Reply to the message or file you want to forward, then send *.forward <jid>*.");
     const quotedMessage={
-      key:{remoteJid:chat,id:info.stanzaId,participant:info.participant,fromMe:false},
+      key:{remoteJid:chat,id:info.stanzaId,participant:info.participant,fromMe:info.participant===sock.user?.id},
       message:quoted
     };
     try {
