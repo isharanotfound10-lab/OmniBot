@@ -19,7 +19,7 @@ export default {
       return reply(lines.join("\n"));
     }
     const target=jidFrom(args[0]);
-    if(!target) return reply("📨 *How to use:* .forward 947XXXXXXXX\nYou can use a phone number, a personal JID, or a group JID ending in @g.us.");
+    if(!target) return reply("📨 *How to use:* .forward 947XXXXXXXX\nYou can use a phone number, a personal JID (including LID), or a group JID ending in @g.us.");
     if(target==="status@broadcast") return reply("⚠️ That destination is not allowed.");
     const quoted=info.quotedMessage;
     if(!quoted) return reply("↩️ Reply to the message or file you want to forward, then send *.forward <jid>*.");
