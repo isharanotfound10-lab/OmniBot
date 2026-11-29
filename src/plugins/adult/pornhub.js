@@ -1,4 +1,5 @@
 import { PornHub } from "pornhub.js";
+import { downloadVideo, getAvailableQualities, inspectVideo } from "../../utils/ytdlp.js";
 
 const SESSION_TTL_MS = 2 * 60 * 1000;
 const sessions = new Map();
@@ -15,43 +16,6 @@ function safeVideoUrl(value) {
   }
 }
 
-function safeMediaUrl(value) {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || !(url.hostname === "phncdn.com" || url.hostname.endsWith(".phncdn.com"))) return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-export function extractQualityOptions(mediaDefinitions = []) {
-  if (!Array.isArray(mediaDefinitions)) return [];
-  const seen = new Set();
-  const options = [];
-
-  for (const definition of mediaDefinitions) {
-    if (!definition || definition.remote || typeof definition.videoUrl !== "string") continue;
-    const url = safeMediaUrl(definition.videoUrl);
-    if (!url) continue;
-
-    const format = String(definition.format || "unknown").toLowerCase();
-    if (!["mp4", "hls", "webm"].includes(format)) continue;
-
-    const rawQualities = Array.isArray(definition.quality) ? definition.quality : [definition.quality];
-    const qualities = [...new Set(rawQualities.map(value => Number.parseInt(String(value), 10)).filter(value => Number.isFinite(value) && value > 0))]
-      .sort((a, b) => b - a);
-    if (!qualities.length) continue;
-
-    const key = format + ":" + url;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    options.push({ qualities, format, url });
-  }
-
-  return options.sort((a, b) => Math.max(...b.qualities) - Math.max(...a.qualities));
-}
-
 function sessionKey(chat, sender) {
   return chat + ":" + sender;
 }
@@ -64,19 +28,14 @@ function pruneSessions() {
   while (sessions.size > 500) sessions.delete(sessions.keys().next().value);
 }
 
-function formatOption(option) {
-  return option.qualities.map(quality => quality + "p").join(" / ") + " (" + option.format.toUpperCase() + ")";
-}
-
 export default {
   name: "ph",
   aliases: ["pornhub"],
   category: "adult",
-  description: "Search Pornhub and inspect available video streams",
+  description: "Search and download Pornhub videos",
   async execute({ args, chat, sender, reply, logger }) {
-
     const query = args.join(" ").trim();
-    if (!query) return reply("🔎 *Usage:* .ph <search query>\nExample: .ph stepsis");
+    if (!query) return reply("🔎 *Usage:* .ph <search query>\nExample: .ph search terms");
     if (query.length > 100) return reply("⚠️ Search query is too long (maximum 100 characters).");
 
     try {
@@ -84,7 +43,7 @@ export default {
       const results = (response?.data || []).map(item => ({
         title: String(item.title || "Untitled video").slice(0, 240),
         url: safeVideoUrl(item.url),
-        thumbnail: safeMediaUrl(item.preview),
+        thumbnail: item.preview,
         duration: String(item.duration || "Unknown")
       })).filter(item => item.url);
 
@@ -117,11 +76,17 @@ export default {
     }
 
     const value = String(text || "").trim();
+    if (session.stage === "downloading") {
+      await reply("⏳ Your selected video is still downloading. Please wait for it to finish.");
+      return true;
+    }
+
     if (value.toLowerCase() === "back" && session.stage === "quality") {
       session.stage = "result";
       session.updatedAt = Date.now();
       return reply("↩️ Back to search results. Reply with any result number (1–" + session.results.length + ").");
     }
+
     const videoMatch = /^v(\d+)$/i.exec(value);
     const numericMatch = /^(\d+)$/.exec(value);
     if (!videoMatch && !numericMatch) return false;
@@ -132,51 +97,80 @@ export default {
       if (!selected) return reply("⚠️ That result number isn't available. Choose 1–" + session.results.length + ".");
 
       try {
-        const video = await pornhub.video(selected.url);
-        const title = String(video?.title || selected.title).slice(0, 240);
-        const duration = video?.durationFormatted || selected.duration || "Unknown";
-        const thumbnail = safeMediaUrl(video?.preview || video?.thumb || selected.thumbnail);
-        const options = extractQualityOptions(video?.mediaDefinitions);
-
-        const caption = "🎬 *" + title + "*\n⏱️ Duration: " + duration + "\n🔗 Video URL: " + selected.url;
-        if (thumbnail) {
-          await sock.sendMessage(chat, { image: { url: thumbnail }, caption });
-        } else {
-          await reply(caption);
-        }
-
-        if (!options.length) {
+        const info = await inspectVideo(selected.url);
+        const qualities = getAvailableQualities(info);
+        if (!qualities.length) {
           session.stage = "result";
           session.updatedAt = Date.now();
-          return reply("⚠️ The library returned no usable media stream options for this video.\n↩️ Select another result (1–" + session.results.length + ") within 2 minutes.");
+          return reply("⚠️ yt-dlp couldn't find downloadable video qualities for this result. Try another result (1–" + session.results.length + ").");
         }
 
         session.stage = "quality";
-        session.selected = { ...selected, title, duration, options };
+        session.selected = {
+          ...selected,
+          title: String(info.title || selected.title).slice(0, 240),
+          duration: info.duration_string || selected.duration,
+          qualities
+        };
         session.updatedAt = Date.now();
 
-        return reply("🎥 *Available stream options*\n" + options.map((option, i) => (i + 1) + ". " + formatOption(option)).join("\n") +
-          "\n\n↩️ Reply with a number.\nℹ️ These are the formats exposed by Pornhub.js; they are not guaranteed to be direct MP4 downloads.");
+        return reply("🎬 *" + session.selected.title + "*\n⏱️ Duration: " + session.selected.duration +
+          "\n🔗 " + selected.url + "\n\n🎥 *Available qualities*\n" +
+          qualities.map((quality, i) => (i + 1) + ". " + quality + "p + audio").join("\n") +
+          "\n\n⬇️ Reply with a number to start downloading.\n↩️ Type back to return to results.");
       } catch (error) {
-        logger?.warn?.({ err: error }, "Pornhub video details failed");
+        logger?.warn?.({ err: error }, "yt-dlp video inspection failed");
         session.stage = "result";
         session.updatedAt = Date.now();
-        return reply("❌ Couldn't load that video's details. Select another result (1–" + session.results.length + ") within 2 minutes. " +
-          String(error?.message || "").slice(0, 120));
+        return reply("❌ Couldn't inspect this video with yt-dlp. It may be unavailable or restricted.\n" +
+          String(error?.message || "").slice(0, 220) +
+          "\n↩️ Select another result (1–" + session.results.length + ").");
       }
     }
 
     if (session.stage === "quality") {
       const optionIndex = Number(numericMatch[1]) - 1;
-      const option = session.selected?.options?.[optionIndex];
-      if (!option) return reply("⚠️ Choose one of the option numbers shown above.");
+      const quality = session.selected?.qualities?.[optionIndex];
+      if (!quality) return reply("⚠️ Choose one of the quality numbers shown above.");
 
+      session.stage = "downloading";
       session.updatedAt = Date.now();
-      return reply("✅ *Selected stream option*\n🎬 " + session.selected.title +
-        "\n📺 Quality: " + formatOption(option) +
-        "\n🔗 Video URL: " + session.selected.url +
-        "\n🌐 Stream URL: " + option.url +
-        "\n\nℹ️ pornhub.js provides stream metadata, not a downloader. Sending the video file is not connected yet. Choose another option (number), another video (v1–v" + session.results.length + "), or type back within 2 minutes.");
+      await reply("⬇️ *Starting download*\n🎬 " + session.selected.title +
+        "\n📺 Quality: " + quality + "p + audio\n⏳ Preparing video...");
+
+      let lastReported = 0;
+      let downloaded;
+      try {
+        downloaded = await downloadVideo(session.selected.url, quality, {
+          onProgress: async percent => {
+            if (percent >= lastReported + 10 && percent < 100) {
+              lastReported = percent;
+              await reply("⬇️ *Download progress:* " + percent + "%\n🎬 " + session.selected.title +
+                "\n📺 " + quality + "p + audio");
+            }
+          }
+        });
+
+        await reply("📤 *Download complete!*\n📺 " + quality + "p + audio\n📦 Uploading video to WhatsApp...");
+        await sock.sendMessage(chat, {
+          video: { url: downloaded.filePath },
+          mimetype: "video/mp4",
+          caption: "🎬 " + session.selected.title + "\n📺 " + quality + "p • audio included"
+        });
+
+        session.stage = "quality";
+        session.updatedAt = Date.now();
+        return reply("✅ *Video sent successfully!*\nYou can choose another quality number, another video (v1–v" +
+          session.results.length + "), or type back.");
+      } catch (error) {
+        logger?.warn?.({ err: error }, "Pornhub yt-dlp download or WhatsApp upload failed");
+        session.stage = "quality";
+        session.updatedAt = Date.now();
+        return reply("❌ *Download/send failed.*\n" + String(error?.message || "Please try again.").slice(0, 260) +
+          "\n\nYou can retry this quality or choose another one.");
+      } finally {
+        if (downloaded?.cleanup) await downloaded.cleanup().catch(error => logger?.warn?.({ err: error }, "Could not remove temporary video"));
+      }
     }
 
     return false;
