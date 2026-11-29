@@ -63,15 +63,44 @@ function parseFlashvars(html) {
   }
   return null;
 }
-function mediaQualityList(flashvars) {
-  const defs = Array.isArray(flashvars?.mediaDefinitions) ? flashvars.mediaDefinitions : [];
-  const values = new Set();
-  for (const item of defs) {
-    const quality = Number.parseInt(String(Array.isArray(item?.quality) ? item.quality[0] : item?.quality || "").replace(/[^0-9]/g, ""), 10);
-    const format = String(item?.format || "mp4").toLowerCase();
-    if (quality > 0 && (format === "mp4" || format === "mp4_qs" || format === "")) values.add(quality);
+async function collectMp4Sources(flashvars, pageUrl) {
+  const definitions = Array.isArray(flashvars?.mediaDefinitions) ? flashvars.mediaDefinitions : [];
+  const results = [];
+  const seen = new Set();
+  const add = item => {
+    if (!item || typeof item.videoUrl !== "string") return;
+    const format = String(item.format || "mp4").toLowerCase();
+    if (format && format !== "mp4" && format !== "mp4_qs") return;
+    let url;
+    try {
+      url = new URL(item.videoUrl);
+      if (url.protocol !== "https:" || !(url.hostname.endsWith(".phncdn.com") || url.hostname === "phncdn.com")) return;
+    } catch { return; }
+    const quality = Number.parseInt(String(Array.isArray(item.quality) ? item.quality[0] : item.quality || "").replace(/[^0-9]/g, ""), 10);
+    if (!quality || seen.has(quality)) return;
+    seen.add(quality);
+    results.push({ quality, url: url.toString() });
+  };
+  for (const definition of definitions) {
+    if (!definition?.videoUrl || String(definition.format || "").toLowerCase().includes("hls")) continue;
+    const mediaUrl = String(definition.videoUrl);
+    if (/\.json(?:\?|$)/i.test(mediaUrl) || /\/video\/get_media/i.test(mediaUrl) || definition.remote) {
+      try {
+        const endpoint = new URL(mediaUrl);
+        if (endpoint.protocol !== "https:" || !(endpoint.hostname.endsWith(".phncdn.com") || endpoint.hostname === "phncdn.com" || endpoint.hostname.endsWith(".pornhub.com") || endpoint.hostname === "pornhub.com")) continue;
+        const response = await fetch(endpoint, {
+          headers: { "User-Agent": "Mozilla/5.0", "Referer": pageUrl },
+          signal: AbortSignal.timeout(15000)
+        });
+        if (!response.ok) continue;
+        const data = await response.json();
+        if (Array.isArray(data)) data.forEach(add);
+      } catch {}
+      continue;
+    }
+    add(definition);
   }
-  return [...values].sort((a, b) => b - a);
+  return results.sort((a, b) => b.quality - a.quality);
 }
 async function requestPage(url, referer = "https://www.pornhub.com/") {
   const response = await fetch(url, {
@@ -135,7 +164,8 @@ export default {
         const flashvars = parseFlashvars(html);
         const title = cleanText(flashvars?.video_title || selected.title).slice(0, 240);
         const duration = cleanText(flashvars?.video_duration || selected.duration || "Unknown");
-        const qualities = mediaQualityList(flashvars);
+        const sources = await collectMp4Sources(flashvars, selected.url);
+        const qualities = sources.map(item => item.quality);
         const thumbnail = selected.thumbnail || flashvars?.image_url || flashvars?.thumb;
         if (thumbnail && typeof thumbnail === "string" && /^https:\/\//i.test(thumbnail) &&
             (thumbnail.includes(".phncdn.com/") || thumbnail.includes(".pornhub.com/"))) {
@@ -148,7 +178,7 @@ export default {
           return reply("⚠️ I couldn't read available MP4 qualities from this page. Try another result.");
         }
         session.stage = "quality";
-        session.selected = { ...selected, title, duration, qualities };
+        session.selected = { ...selected, title, duration, qualities, sources };
         session.updatedAt = Date.now();
         return reply("🎥 *Select available quality*\n" + qualities.map((quality, i) => (i + 1) + ". " + quality + "p").join("\n") + "\n\n↩️ Reply with a number.");
       } catch (error) {
@@ -158,7 +188,8 @@ export default {
       }
     }
     if (session.stage === "quality") {
-      const quality = session.selected.qualities[index];
+      const source = session.selected.sources[index];
+      const quality = source?.quality;
       if (!quality) return reply("⚠️ Choose one of the quality numbers shown above.");
       sessions.delete(key);
       return reply("✅ Selected *" + quality + "p* for:\n🎬 " + session.selected.title +
