@@ -51,7 +51,7 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
    if(isGroup&&!owner){const groups=await readJson(groupsFile,{});if(groups[chat]?.muted&&text.slice(activePrefix.length).trim().split(/\s+/)[0].toLowerCase()!=="unmute")continue;}
    const limited=rateLimiter.check(chat+":"+sender);
    if(!limited.allowed&&!owner){await reply("⏳ Please wait "+Math.ceil(limited.retryAfterMs/1000)+"s before using another command.");continue;}
-   await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,logger,prefix:activePrefix});
+   await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,react,logger,prefix:activePrefix});
   }
  };
 }
