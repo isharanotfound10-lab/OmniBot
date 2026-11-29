@@ -14,44 +14,52 @@ export default {
   name: "mode",
   aliases: ["restart", "shutdown", "setprefix", "block", "unblock", "broadcast", "enable", "disable"],
   category: "owner",
-  description: "Owner controls: mode, restart, shutdown, prefix and access management",
+  description: "Change bot settings (owner only)",
   async execute({ reply, args, command, isOwner, config }) {
-    if (!isOwner) return reply("⛔ This command is restricted to the bot owner.");
+    if (!isOwner) return reply("🔒 Sorry! Only the bot owner can use this command.");
     const settings = await readSettings(config.dataDir);
     if (command === "mode") {
       const value = (args[0] || "").toLowerCase();
-      if (!["public", "private"].includes(value)) return reply("Usage: .mode public OR .mode private\nCurrent mode: " + settings.mode);
+      if (!["public", "private"].includes(value)) {
+        return reply("ℹ️ *How to use:* .mode public OR .mode private\nRight now the bot is: " + (settings.mode || "public"));
+      }
       settings.mode = value; await saveSettings(config.dataDir, settings);
-      return reply("✅ Bot mode set to *" + value + "*. " + (value === "private" ? "Only the owner can use commands." : "Public command access enabled."));
+      return reply(value === "private"
+        ? "🔒 Done! Only the owner can use the bot now."
+        : "🌍 Done! Everyone can use the bot now.");
     }
     if (command === "block" || command === "unblock") {
       const number = (args[0] || "").replace(/\D/g, "");
-      if (!number) return reply("Usage: ." + command + " 947XXXXXXXX");
+      if (!number) return reply("ℹ️ *How to use:* ." + command + " 947XXXXXXXX\nAdd the person's phone number after the command.");
       settings.blocked = settings.blocked || [];
       if (command === "block" && !settings.blocked.includes(number)) settings.blocked.push(number);
       if (command === "unblock") settings.blocked = settings.blocked.filter(item => item !== number);
       await saveSettings(config.dataDir, settings);
-      return reply((command === "block" ? "🚫 Blocked " : "✅ Unblocked ") + number + ".");
+      return reply(command === "block"
+        ? "🚫 Done! This number can no longer use the bot: " + number
+        : "✅ Done! This number can use the bot again: " + number);
     }
     if (command === "setprefix") {
       const next = args[0] || "";
       if (!next || next.length > 4 || /\s/.test(next)) {
-        return reply("Usage: .setprefix !\nChoose 1–4 non-space characters. Current prefix: " + (settings.prefix || config.prefix));
+        return reply("ℹ️ *How to use:* .setprefix !\nPick 1 to 4 symbols, with no spaces. Current symbol: " + (settings.prefix || config.prefix));
       }
       settings.prefix = next;
       await saveSettings(config.dataDir, settings);
-      return reply("✅ Prefix changed to *" + next + "* and saved. You can use it immediately; it will persist across restarts on hosts with persistent storage.");
+      return reply("✅ Done! Your new command symbol is *" + next + "*. Use it before every command. It works now and stays saved on hosts with saved storage.");
     }
     if (command === "plugins" || command === "enable" || command === "disable") {
-      return reply("🧩 Plugin controls are being wired into the plugin registry in the next implementation step.");
+      return reply("🧩 This tool is not ready yet. It cannot turn other tools on or off right now.");
     }
     if (command === "broadcast") {
       const message = args.join(" ").trim();
-      if (!message) return reply("Usage: .broadcast Your message");
-      return reply("⚠️ Broadcast is not enabled yet. OmniBot does not keep a recipient list, so it won't send unsolicited messages.");
+      if (!message) return reply("ℹ️ *How to use:* .broadcast Your message\nThis tool is not ready yet.");
+      return reply("⚠️ This tool is not ready yet. The bot does not have a safe list of people who agreed to get messages.");
     }
     if (command === "restart" || command === "shutdown") {
-      await reply(command === "restart" ? "♻️ Restart requested. The current host will stop this process; use the workflow's Re-run option to start it again." : "🛑 Shutting down OmniBot.");
+      await reply(command === "restart"
+        ? "♻️ Restarting means this bot will stop. On GitHub, open Actions and press *Re-run jobs* to start it again."
+        : "🛑 Turning the bot off now.");
       setTimeout(() => process.exit(0), 500);
     }
   }
