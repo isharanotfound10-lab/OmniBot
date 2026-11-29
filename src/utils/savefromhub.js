@@ -145,7 +145,7 @@ export async function downloadVideo(url, height, { onProgress } = {}) {
     await pipeline(Readable.fromWeb(response.body.pipeThrough(meter)), createWriteStream(filePath));
     const details = await stat(filePath);
     if (!details.isFile() || details.size === 0) throw new Error("The downloaded MP4 file is empty.");
-    await onProgress?.(100);
+    Promise.resolve(onProgress?.(100)).catch(() => {});
     return {
       filePath,
       size: details.size,
