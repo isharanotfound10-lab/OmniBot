@@ -11,7 +11,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/connection/whatsapp.js"
+    "check": "node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/plugins/adult/pornhub.js && node --check src/utils/savefromhub.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.22",
