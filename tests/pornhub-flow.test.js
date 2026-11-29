@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCommandHandler } from "../src/core/command-handler.js";
+import { extractQualityOptions } from "../src/plugins/adult/pornhub.js";
 
 test("routes plain-text replies to stateful plugins", async () => {
   let received = "";
@@ -17,30 +18,24 @@ test("does not consume plain text when no stateful plugin handles it", async () 
   assert.equal(await handler({ text: "hello", reply: async () => {} }), false);
 });
 
-import { extractSearchResults, parseFlashvars } from "../src/plugins/adult/pornhub.js";
+test("extracts supported stream formats and sorts them by quality", () => {
+  const options = extractQualityOptions([
+    { format: "hls", quality: [480, 1080, 720], videoUrl: "https://cv.phncdn.com/master.m3u8" },
+    { format: "mp4", quality: 720, videoUrl: "https://cv.phncdn.com/video-720.mp4" },
+    { format: "mp4", quality: 360, videoUrl: "https://cv.phncdn.com/video-360.mp4" },
+    { format: "mp4", quality: 1080, remote: true, videoUrl: "https://cv.phncdn.com/remote.json" },
+    { format: "mp4", quality: 1080, videoUrl: "http://cv.phncdn.com/insecure.mp4" },
+    { format: "mp4", quality: 1080, videoUrl: "https://evil.example/video.mp4" }
+  ]);
 
-test("Pornhub search keeps only titles relevant to the requested terms", () => {
-  const html = `
-    <li class="videoblock">
-      <a href="/view_video.php?viewkey=abcde1" title="Step Sister Helps With Homework">
-        <img src="https://img.phncdn.com/one.jpg">
-      </a>
-    </li>
-    <li class="videoblock">
-      <a href="/view_video.php?viewkey=abcde2" title="Unrelated Beach Compilation">
-        <img src="https://img.phncdn.com/two.jpg">
-      </a>
-    </li>`;
-  const results = extractSearchResults(html, "step sis");
-  assert.equal(results.length, 1);
-  assert.match(results[0].title, /Step Sister/i);
-  assert.match(results[0].url, /viewkey=abcde1/);
+  assert.equal(options.length, 3);
+  assert.deepEqual(options[0].qualities, [1080, 720, 480]);
+  assert.equal(options[0].format, "hls");
+  assert.deepEqual(options[1].qualities, [720]);
+  assert.equal(options[1].format, "mp4");
 });
 
-test("Pornhub flashvars parser handles nested player metadata", () => {
-  const html = `<script>var flashvars_123 = {"video_title":"Example","mediaDefinitions":[{"format":"mp4","quality":"720","videoUrl":"https://cdn.phncdn.com/video.mp4"}],"nested":{"enabled":true}};</script>`;
-  const parsed = parseFlashvars(html);
-  assert.equal(parsed.video_title, "Example");
-  assert.equal(parsed.mediaDefinitions[0].quality, "720");
-  assert.equal(parsed.nested.enabled, true);
+test("ignores invalid or empty media definitions", () => {
+  assert.deepEqual(extractQualityOptions(null), []);
+  assert.deepEqual(extractQualityOptions([{ format: "mp4", quality: 0, videoUrl: "https://cv.phncdn.com/a.mp4" }]), []);
 });
