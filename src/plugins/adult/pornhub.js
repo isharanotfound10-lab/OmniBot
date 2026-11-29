@@ -161,7 +161,7 @@ export default {
         logger?.warn?.({ err: error }, "Pornhub video details failed");
         session.stage = "result";
         session.updatedAt = Date.now();
-        return reply("❌ Couldn't load that video's details. You can select another result (1–4) for 2 minutes. " +
+        return reply("❌ Couldn't load that video's details. Select another result (1–" + session.results.length + ") within 2 minutes. " +
           String(error?.message || "").slice(0, 120));
       }
     }
