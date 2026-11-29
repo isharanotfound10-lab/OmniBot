@@ -1,78 +1,45 @@
-const descriptions = {
-  help: "Open this command guide", menu: "Open this command guide", commands: "Open this command guide",
-  ping: "Check if the bot is working", p: "Check if the bot is working",
-  runtime: "See how long the bot has been running", uptime: "See how long the bot has been running",
-  alive: "See if the bot is online", status: "See if the bot is online",
-  about: "Learn what this bot can do", owner: "See who owns this bot",
-  plugins: "See the bot's tools (bot owner only)", pluginlist: "See the bot's tools (bot owner only)",
-  mode: "Let everyone use the bot, or only the owner",
-  restart: "Stop the bot so you can start it again", shutdown: "Turn the bot off",
-  setprefix: "Change the symbol used before commands",
-  block: "Stop someone from using the bot", unblock: "Let someone use the bot again",
-  broadcast: "Send a message to people who agreed to receive it (not ready yet)",
-  enable: "Turn a bot tool on (not ready yet)", disable: "Turn a bot tool off (not ready yet)",
-  groupinfo: "See this group's name and member count", admins: "See who the group admins are",
-  tagall: "Mention everyone in the group", hidetag: "Send a message without listing names",
-  kick: "Remove someone from the group", add: "Invite a phone number to the group",
-  promote: "Make a group member an admin", demote: "Remove someone's admin role",
-  welcome: "Send a hello to new members (not ready yet)", goodbye: "Say goodbye when someone leaves (not ready yet)",
-  shortlink: "Make a long web link shorter", qr: "Make a QR picture from words or a link",
-  calc: "Work out a maths sum", translate: "Change words into another language",
-  sticker: "Turn a picture or video into a sticker (not ready yet)",
-  toimg: "Turn a sticker into a picture (not ready yet)",
-  tomp3: "Save the sound from a video (not ready yet)",
-  toaudio: "Save the sound from a video (not ready yet)"
-};
 const sections = {
-  basic: { title: "🌟 BASIC", intro: "Little things you can ask me to do" },
-  general: { title: "💬 EVERYDAY", intro: "Helpful commands for everyone" },
-  owner: { title: "👑 BOT OWNER", intro: "Only the person who owns OmniBot can use these" },
-  group: { title: "👥 GROUP FUN", intro: "Use these inside a WhatsApp group" },
-  utility: { title: "🧰 USEFUL TOOLS", intro: "Handy tools for everyday jobs" }
+  basic: ["🌟 BASIC", "The essentials"],
+  general: ["💬 EVERYDAY", "Helpful everyday commands"],
+  group: ["👥 GROUP TOOLS", "Manage your WhatsApp group"],
+  utility: ["🧰 UTILITIES", "Handy tools and information"],
+  owner: ["👑 OWNER", "Private controls for the bot owner"],
+  fun: ["🎉 FUN", "Little games and random things"]
+};
+const aliases = {
+  help:"menu", ping:"p", runtime:"uptime", alive:"status", shortlink:"qr / calc / translate",
+  groupinfo:"admins / tagall / hidetag / kick / add / promote / demote",
+  jid:"forward", joke:"quote / fact / ship / 8ball / coinflip"
+};
+const descriptions = {
+  basic:"Check the bot and its status", general:"Everyday bot commands", group:"Group administration and moderation",
+  utility:"Useful tools", owner:"Bot-owner settings", fun:"Games and entertainment"
 };
 export default {
-  name: "help", aliases: ["menu", "commands"], category: "general",
-  description: "Show a friendly guide to all commands", usage: ".menu",
-  async execute({ reply, plugins, config, prefix }) {
-    const activePrefix = prefix || config.prefix || ".";
-    const groups = new Map();
-    for (const plugin of plugins) {
-      const category = plugin.category || "other";
-      if (!groups.has(category)) groups.set(category, []);
-      groups.get(category).push(plugin);
+  name:"help", aliases:["menu","commands"], category:"general",
+  description:"Show the command menu",
+  async execute({reply,plugins,config,prefix,args}) {
+    const p=prefix||config.prefix||".";
+    const requested=(args[0]||"").toLowerCase();
+    const categories=Object.keys(sections);
+    if(requested==="all") {
+      const rows=plugins.map(x=>p+x.name+(x.aliases?.length?" ("+x.aliases.join(", ")+")":""));
+      return reply("📚 *ALL COMMANDS*\n\n"+rows.join("\n")+"\n\nUse *"+p+"menu group* or another category to see details.");
     }
-    const lines = [
-      "╭━━━━━━━━━━━━━━━━━━╮",
-      "      🤖 *" + config.botName.toUpperCase() + "*",
-      "       ✨ *COMMAND MENU*",
-      "╰━━━━━━━━━━━━━━━━━━╯",
-      "👋 Hello! Pick a command and send it to me.",
-      "⌨️ Command symbol: *" + activePrefix + "*",
-      "━━━━━━━━━━━━━━━━━━"
-    ];
-    for (const [category, items] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
-      const section = sections[category] || { title: "📌 " + category.toUpperCase(), intro: "Commands you can use" };
-      lines.push("", "*" + section.title + "*", "_" + section.intro + "_", "");
-      for (const plugin of items.sort((a, b) => a.name.localeCompare(b.name))) {
-        const names = [plugin.name, ...(plugin.aliases || [])];
-        const commandNames = names.map(name => activePrefix + name).join(" / ");
-        const description = descriptions[plugin.name] || descriptions[names[1]] || plugin.description || "Use this bot tool";
-        lines.push("🔹 *" + commandNames + "*", "   ↳ " + description);
-      }
+    if(requested && !categories.includes(requested)) {
+      return reply("ℹ️ *Menu categories*\n"+categories.map(c=>"• "+p+"menu "+c).join("\n")+"\n\nUse *"+p+"menu* to return to the main menu.");
     }
-    lines.push(
-      "",
-      "━━━━━━━━━━━━━━━━━━",
-      "💡 *HOW TO USE*",
-      "Just type the command and add what it asks for.",
-      "🧮 Example: *" + activePrefix + "calc 5 + 5*",
-      "",
-      "🔒 *Bot owner* means the person whose number is set in the bot settings. Being a WhatsApp group owner alone does not unlock these commands.",
-      "👥 Group commands must be used inside a group. Some need the bot to be a group admin.",
-      "🛠️ Commands marked *(not ready yet)* are still being built.",
-      "",
-      "💜 Have fun using " + config.botName + "!"
-    );
-    await reply(lines.join("\n"));
+    if(!requested) {
+      const counts=Object.fromEntries(categories.map(c=>[c,plugins.filter(x=>x.category===c).length]));
+      return reply("╭━━━━━━━━━━━━━━━━━━━━╮\n     🤖 *"+config.botName+"*\n       ✨ *COMMAND CENTER*\n╰━━━━━━━━━━━━━━━━━━━━╯\n\n👋 Welcome! Choose a section:\n\n🌟 *BASIC*  · "+(counts.basic||0)+" commands\n"+p+"menu basic\n\n💬 *EVERYDAY*  · "+(counts.general||0)+" commands\n"+p+"menu general\n\n👥 *GROUP TOOLS*  · "+(counts.group||0)+" commands\n"+p+"menu group\n\n🧰 *UTILITIES*  · "+(counts.utility||0)+" commands\n"+p+"menu utility\n\n🎉 *FUN*  · "+(counts.fun||0)+" commands\n"+p+"menu fun\n\n👑 *OWNER*  · "+(counts.owner||0)+" commands\n"+p+"menu owner\n\n━━━━━━━━━━━━━━━━━━━━\n⌨️ Prefix: *"+p+"*\n💡 Example: *"+p+"calc 10 + 5*\n🔒 Owner commands need the configured bot owner.\n💜 Keep it simple. Have fun!");
+    }
+    const [title,intro]=sections[requested];
+    const items=plugins.filter(x=>x.category===requested).sort((a,b)=>a.name.localeCompare(b.name));
+    const lines=["╭━━━━━━━━━━━━━━━━━━━━╮","     *"+title+"*","╰━━━━━━━━━━━━━━━━━━━━╯","",intro,""];
+    for(const item of items) {
+      lines.push("• *"+p+item.name+"*"+(item.aliases?.length?"  _( "+item.aliases.join(" / ")+" )_":""),item.description||descriptions[requested]||"Use this command","");
+    }
+    lines.push("━━━━━━━━━━━━━━━━━━━━","↩️ Main menu: *"+p+"menu*");
+    return reply(lines.join("\n"));
   }
 };
