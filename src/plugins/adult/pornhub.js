@@ -1,7 +1,8 @@
 import { PornHub } from "pornhub.js";
-import { downloadVideo, getAvailableQualities, inspectVideo } from "../../utils/ytdlp.js";
+import { downloadVideo } from "../../utils/savefromhub.js";
 
 const SESSION_TTL_MS = 2 * 60 * 1000;
+const QUALITY_OPTIONS = [720, 480, 240];
 const sessions = new Map();
 const pornhub = new PornHub();
 
@@ -96,47 +97,25 @@ export default {
       const selected = session.results[index];
       if (!selected) return reply("⚠️ That result number isn't available. Choose 1–" + session.results.length + ".");
 
-      try {
-        const info = await inspectVideo(selected.url);
-        const qualities = getAvailableQualities(info);
-        if (!qualities.length) {
-          session.stage = "result";
-          session.updatedAt = Date.now();
-          return reply("⚠️ yt-dlp couldn't find downloadable video qualities for this result. Try another result (1–" + session.results.length + ").");
-        }
+      session.stage = "quality";
+      session.selected = selected;
+      session.updatedAt = Date.now();
 
-        session.stage = "quality";
-        session.selected = {
-          ...selected,
-          title: String(info.title || selected.title).slice(0, 240),
-          duration: info.duration_string || selected.duration,
-          qualities
-        };
-        session.updatedAt = Date.now();
-
-        return reply("🎬 *" + session.selected.title + "*\n⏱️ Duration: " + session.selected.duration +
-          "\n🔗 " + selected.url + "\n\n🎥 *Available qualities*\n" +
-          qualities.map((quality, i) => (i + 1) + ". " + quality + "p + audio").join("\n") +
-          "\n\n⬇️ Reply with a number to start downloading.\n↩️ Type back to return to results.");
-      } catch (error) {
-        logger?.warn?.({ err: error }, "yt-dlp video inspection failed");
-        session.stage = "result";
-        session.updatedAt = Date.now();
-        return reply("❌ Couldn't inspect this video with yt-dlp. It may be unavailable or restricted.\n" +
-          String(error?.message || "").slice(0, 520) +
-          "\n↩️ Select another result (1–" + session.results.length + ").");
-      }
+      return reply("🎬 *" + selected.title + "*\n⏱️ Duration: " + selected.duration +
+        "\n🔗 " + selected.url + "\n\n🎥 *Choose video quality*\n" +
+        QUALITY_OPTIONS.map((quality, i) => (i + 1) + ". " + quality + "p").join("\n") +
+        "\n\n⬇️ Reply with a number to download.\n↩️ Type back to return to results.");
     }
 
     if (session.stage === "quality") {
       const optionIndex = Number(numericMatch[1]) - 1;
-      const quality = session.selected?.qualities?.[optionIndex];
-      if (!quality) return reply("⚠️ Choose one of the quality numbers shown above.");
+      const quality = QUALITY_OPTIONS[optionIndex];
+      if (!quality) return reply("⚠️ Choose 1, 2, or 3 for 720p, 480p, or 240p.");
 
       session.stage = "downloading";
       session.updatedAt = Date.now();
-      await reply("⬇️ *Starting download*\n🎬 " + session.selected.title +
-        "\n📺 Quality: " + quality + "p + audio\n⏳ Preparing video...");
+      await reply("🌐 *Connecting to SaveFromHub...*\n🎬 " + session.selected.title +
+        "\n📺 Quality: " + quality + "p\n⏳ Converting and preparing your video...");
 
       let lastReported = 0;
       let downloaded;
@@ -146,27 +125,27 @@ export default {
             if (percent >= lastReported + 10 && percent < 100) {
               lastReported = percent;
               await reply("⬇️ *Download progress:* " + percent + "%\n🎬 " + session.selected.title +
-                "\n📺 " + quality + "p + audio");
+                "\n📺 " + quality + "p");
             }
           }
         });
 
-        await reply("📤 *Download complete!*\n📺 " + quality + "p + audio\n📦 Uploading video to WhatsApp...");
+        await reply("📤 *Download complete!*\n📺 " + quality + "p\n📦 Uploading video to WhatsApp...");
         await sock.sendMessage(chat, {
           video: { url: downloaded.filePath },
           mimetype: "video/mp4",
-          caption: "🎬 " + session.selected.title + "\n📺 " + quality + "p • audio included"
+          caption: "🎬 " + session.selected.title + "\n📺 " + quality + "p"
         });
 
         session.stage = "quality";
         session.updatedAt = Date.now();
-        return reply("✅ *Video sent successfully!*\nYou can choose another quality number, another video (v1–v" +
+        return reply("✅ *Video sent successfully!*\nChoose another quality (1–3), another video (v1–v" +
           session.results.length + "), or type back.");
       } catch (error) {
-        logger?.warn?.({ err: error }, "Pornhub yt-dlp download or WhatsApp upload failed");
+        logger?.warn?.({ err: error }, "Pornhub SaveFromHub download or WhatsApp upload failed");
         session.stage = "quality";
         session.updatedAt = Date.now();
-        return reply("❌ *Download/send failed.*\n" + String(error?.message || "Please try again.").slice(0, 260) +
+        return reply("❌ *Download/send failed.*\n" + String(error?.message || "Please try again.").slice(0, 300) +
           "\n\nYou can retry this quality or choose another one.");
       } finally {
         if (downloaded?.cleanup) await downloaded.cleanup().catch(error => logger?.warn?.({ err: error }, "Could not remove temporary video"));
