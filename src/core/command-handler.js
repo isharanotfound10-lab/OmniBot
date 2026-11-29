@@ -14,7 +14,7 @@ export function createCommandHandler({ plugins, prefix, logger }) {
   }
 
   return async function handleCommand(context) {
-    const parsed = parseCommand(context.text, prefix);
+    const parsed = parseCommand(context.text, context.prefix || prefix);
     if (!parsed) return false;
     const plugin = lookup.get(parsed.name);
     if (!plugin) return false;
@@ -26,4 +26,4 @@ export function createCommandHandler({ plugins, prefix, logger }) {
     }
     return true;
   };
-}
+};
