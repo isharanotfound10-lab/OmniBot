@@ -67,6 +67,7 @@ export default {
    "🌍 *"+p+"translate* — Translate text",
    "🆔 *"+p+"jid* — Show chat/member JID",
    "📨 *"+p+"forward* — Forward replied message",
+   "📥 *"+p+"download* — Download a direct link to this chat (owner only)",
    "🌦️ *"+p+"weather* — Current weather",
    "🕒 *"+p+"time* — Time in a time zone",
    "📖 *"+p+"define* — Word definition",
