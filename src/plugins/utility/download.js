@@ -78,8 +78,8 @@ async function fetchDirectFile(input, extraHeaders = {}) {
 function filenameFrom(response, url) {
   const disposition = response.headers.get("content-disposition") || "";
   let name = "";
-  const encoded = disposition.match(/filename\\*=UTF-8''([^;]+)/i);
-  const plain = disposition.match(/filename\\s*=\\s*"?([^";]+)"?/i);
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const plain = disposition.match(/filename\s*=\s*"?([^";]+)"?/i);
   if (encoded) {
     try { name = decodeURIComponent(encoded[1]); } catch { name = encoded[1]; }
   } else if (plain) name = plain[1];
@@ -87,7 +87,7 @@ function filenameFrom(response, url) {
     const last = new URL(url).pathname.split("/").filter(Boolean).pop();
     try { name = last ? decodeURIComponent(last) : "download"; } catch { name = "download.bin"; }
   }
-  name = path.basename(String(name).replace(/\\\\/g, "/")).replace(/[\\u0000-\\u001f\\u007f]/g, "").trim();
+  name = path.basename(String(name).replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim();
   name = name.replace(/[<>:"|?*]/g, "_").slice(0, 120);
   return name || "download.bin";
 }
@@ -329,15 +329,15 @@ export default {
           await rename(filePath, finalPath);
           const fileStat = await stat(finalPath);
           const parts = await splitIfNeeded(finalPath, fileName, workDir, fileStat.size);
-          await updateStatus(`✅ *${itemLabel}: Download complete*\n📦 ${formatSize(fileStat.size)}\n⚡ Method: ${result.mode}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length, mode: result.mode });
+          await updateStatus(`✅ *${itemLabel}: Download complete*\n⚡ Method: ${result.mode}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length, mode: result.mode });
 
           for (let partIndex = 0; partIndex < parts.length; partIndex++) {
             const part = parts[partIndex];
             const partCaption = parts.length > 1
-              ? `📥 *OmniBot file part ${partIndex + 1}/${parts.length}*\n📄 ${part.fileName}\n📦 ${formatSize(part.size)}\nCombine the parts in order to reconstruct the original file.`
-              : `📥 *Downloaded by OmniBot*\n📄 ${part.fileName}\n📦 ${formatSize(part.size)}`;
+              ? `📥 *OmniBot file part ${partIndex + 1}/${parts.length}*\n📄 ${part.fileName}\nCombine the parts in order to reconstruct the original file.`
+              : `📥 *Downloaded by OmniBot*\n📄 ${part.fileName}`;
 
-            await updateStatus(`📤 *${itemLabel}: Uploading part ${partIndex + 1}/${parts.length}*\n📦 ${formatSize(part.size)}\nI'll confirm each part when it finishes uploading.`, { file: index + 1, part: partIndex + 1, totalParts: parts.length });
+            await updateStatus(`📤 *${itemLabel}: Uploading part ${partIndex + 1}/${parts.length}*\nI'll confirm each part when it finishes uploading.`, { file: index + 1, part: partIndex + 1, totalParts: parts.length });
             await sock.sendMessage(chat, {
               document: { url: part.filePath },
               mimetype: mimeType || "application/octet-stream",
