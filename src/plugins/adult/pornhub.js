@@ -109,7 +109,7 @@ async function collectMp4Sources(flashvars, pageUrl) {
     const format = String(definition.format || "").toLowerCase();
     if (format.includes("hls")) continue;
     const mediaUrl = String(definition.videoUrl);
-    const shouldFetch = Boolean(definition.remote) || isJsonMediaUrl(mediaUrl) || isMp4Format(format);
+    const shouldFetch = Boolean(definition.remote) || isJsonMediaUrl(mediaUrl);
     if (shouldFetch && !fetched.has(mediaUrl)) {
       fetched.add(mediaUrl);
       try {
