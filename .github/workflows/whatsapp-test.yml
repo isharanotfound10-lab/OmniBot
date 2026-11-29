@@ -17,8 +17,8 @@ jobs:
     timeout-minutes: 120
     env:
       AUTH_METHOD: pairing
-      PAIRING_PHONE_NUMBER: \${{ secrets.PAIRING_PHONE_NUMBER }}
-      OWNER_NUMBER: \${{ secrets.OWNER_NUMBER }}
+      PAIRING_PHONE_NUMBER: ${{ secrets.PAIRING_PHONE_NUMBER }}
+      OWNER_NUMBER: ${{ secrets.OWNER_NUMBER }}
       PREFIX: "."
       LOG_LEVEL: info
     steps:
