@@ -181,7 +181,12 @@ async function downloadFileFast(input, workDir, filePath, maxBytes, onProgress) 
     }));
     const failed = outcomes.find(item => item.status === "rejected");
     if (failed) throw failed.reason;
-    await pipeline(...chunks.map(chunk => createReadStream(chunk.path)), createWriteStream(filePath, { flags: "wx" }));
+    const combined = Readable.from((async function* () {
+      for (const chunk of chunks) {
+        for await (const data of createReadStream(chunk.path)) yield data;
+      }
+    })());
+    await pipeline(combined, createWriteStream(filePath, { flags: "wx" }));
     return { fileName, mimeType: mimeType || "application/octet-stream", size: total, mode: `${chunks.length} parallel connections` };
   } finally {
     await Promise.all(chunks.map(chunk => rm(chunk.path, { force: true }).catch(() => {})));
