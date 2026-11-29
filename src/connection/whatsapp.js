@@ -1,13 +1,39 @@
-import makeWASocket, {
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  useMultiFileAuthState
-} from "@whiskeysockets/baileys";
+import * as baileys from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { mkdir } from "node:fs/promises";
 import { logger } from "../utils/logger.js";
+
+// Baileys v6 may be exposed through a nested default export depending on
+// how Node resolves the package's CommonJS/ESM interop.
+const makeWASocket =
+  baileys.default?.default ??
+  baileys.default ??
+  baileys.makeWASocket;
+
+const DisconnectReason =
+  baileys.DisconnectReason ??
+  baileys.default?.DisconnectReason ??
+  baileys.default?.default?.DisconnectReason;
+
+const fetchLatestBaileysVersion =
+  baileys.fetchLatestBaileysVersion ??
+  baileys.default?.fetchLatestBaileysVersion ??
+  baileys.default?.default?.fetchLatestBaileysVersion;
+
+const useMultiFileAuthState =
+  baileys.useMultiFileAuthState ??
+  baileys.default?.useMultiFileAuthState ??
+  baileys.default?.default?.useMultiFileAuthState;
+
+if (typeof makeWASocket !== "function") {
+  throw new TypeError("Could not resolve Baileys makeWASocket export.");
+}
+if (typeof fetchLatestBaileysVersion !== "function" ||
+    typeof useMultiFileAuthState !== "function") {
+  throw new TypeError("Could not resolve required Baileys v6 exports.");
+}
 
 async function chooseAuthMethod(config, registered) {
   if (registered) return "saved";
