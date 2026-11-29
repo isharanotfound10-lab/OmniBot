@@ -1,4 +1,8 @@
-import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState
+} from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -16,10 +20,12 @@ async function chooseAuthMethod(config, registered) {
   try {
     const answer = (await rl.question("Connect using [1] QR code or [2] pairing code? ")).trim();
     return answer === "2" ? "pairing" : "qr";
-  } finally { rl.close(); }
+  } finally {
+    rl.close();
+  }
 }
 
-export async function startWhatsApp({ config, onMessages }) {
+export async function startWhatsApp({ config, createMessageHandler }) {
   await mkdir(config.sessionDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
   const method = await chooseAuthMethod(config, state.creds.registered);
@@ -27,22 +33,29 @@ export async function startWhatsApp({ config, onMessages }) {
   logger.info({ version, method }, "Starting WhatsApp connection");
 
   const sock = makeWASocket({
-    version, auth: state, printQRInTerminal: false, logger,
+    version,
+    auth: state,
+    printQRInTerminal: false,
+    logger,
     browser: ["OmniBot", "Chrome", "1.0.0"],
-    markOnlineOnConnect: false, syncFullHistory: false,
+    markOnlineOnConnect: false,
+    syncFullHistory: false,
     generateHighQualityLinkPreview: false
   });
 
   sock.ev.on("creds.update", saveCreds);
-  sock.ev.on("messages.upsert", onMessages);
-  let pairingRequested = false;
+  // Build the message listener with this socket instance, including after reconnects.
+  sock.ev.on("messages.upsert", createMessageHandler(sock));
 
+  let pairingRequested = false;
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr && method === "qr") {
-      logger.info("Scan this QR with WhatsApp → Linked devices:");
+      logger.info("Scan this QR code with WhatsApp → Linked devices:");
       qrcode.generate(qr, { small: true });
     }
-    if (method === "pairing" && !state.creds.registered && !pairingRequested && (connection === "connecting" || qr)) {
+
+    // Baileys emits a QR update when the socket is ready to request a pairing code.
+    if (qr && method === "pairing" && !state.creds.registered && !pairingRequested) {
       if (!config.pairingPhoneNumber) {
         logger.error("PAIRING_PHONE_NUMBER is required for pairing-code authentication.");
         return;
@@ -57,16 +70,21 @@ export async function startWhatsApp({ config, onMessages }) {
         logger.error({ err: error }, "Could not generate pairing code");
       }
     }
+
     if (connection === "open") logger.info("WhatsApp connected successfully");
     if (connection === "close") {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       logger.warn({ statusCode, loggedOut }, "WhatsApp connection closed");
       if (!loggedOut) {
-        setTimeout(() => startWhatsApp({ config, onMessages }).catch(err =>
-          logger.error({ err }, "Reconnect failed")), 3000);
-      } else logger.error("Session logged out. Clear auth_info only if you intend to pair again.");
+        setTimeout(() => startWhatsApp({ config, createMessageHandler }).catch(error =>
+          logger.error({ err: error }, "Reconnect failed")
+        ), 3000);
+      } else {
+        logger.error("Session logged out. Clear auth_info only if you intend to pair again.");
+      }
     }
   });
+
   return sock;
 }
