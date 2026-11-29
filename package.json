@@ -15,6 +15,7 @@
     "@whiskeysockets/baileys": "6.7.22",
     "dotenv": "16.4.7",
     "pino": "9.6.0",
+    "pornhub.js": "1.15.0",
     "qrcode-terminal": "0.12.0"
   }
 }
