@@ -73,8 +73,7 @@ export default {
   aliases: ["pornhub"],
   category: "adult",
   description: "Search Pornhub and inspect available video streams",
-  async execute({ args, chat, sender, isGroup, reply, logger }) {
-    if (isGroup) return reply("🔞 Pornhub search is available in private chats only.");
+  async execute({ args, chat, sender, reply, logger }) {
 
     const query = args.join(" ").trim();
     if (!query) return reply("🔎 *Usage:* .ph <search query>\nExample: .ph stepsis");
@@ -82,7 +81,7 @@ export default {
 
     try {
       const response = await pornhub.searchVideo(query, { page: 1, order: "Most Relevant" });
-      const results = (response?.data || []).slice(0, 4).map(item => ({
+      const results = (response?.data || []).map(item => ({
         title: String(item.title || "Untitled video").slice(0, 240),
         url: safeVideoUrl(item.url),
         thumbnail: safeMediaUrl(item.preview),
@@ -102,7 +101,7 @@ export default {
       });
 
       const lines = results.map((item, index) => "🔸 *" + (index + 1) + "* ❯❯◦ " + item.title + "\n   ⏱️ " + item.duration);
-      return reply("🫣 *PORNHub Search Results*\n🔎 Query: *" + query + "*\n\n🔢 Reply with a number to select a result\n\n" + lines.join("\n"));
+      return reply("🫣 *PORNHub Search Results*\n🔎 Query: *" + query + "*\n📚 Results on this page: *" + results.length + "*\n\n🔢 Reply with any result number to select it\n\n" + lines.join("\n"));
     } catch (error) {
       logger?.warn?.({ err: error }, "Pornhub search failed");
       return reply("❌ *Pornhub search failed.*\n" + String(error?.message || "Please try again later.").slice(0, 180));
@@ -118,12 +117,19 @@ export default {
     }
 
     const value = String(text || "").trim();
-    if (!/^[1-4]$/.test(value)) return false;
-    const index = Number(value) - 1;
+    if (value.toLowerCase() === "back" && session.stage === "quality") {
+      session.stage = "result";
+      session.updatedAt = Date.now();
+      return reply("↩️ Back to search results. Reply with any result number (1–" + session.results.length + ").");
+    }
+    const videoMatch = /^v(\d+)$/i.exec(value);
+    const numericMatch = /^(\d+)$/.exec(value);
+    if (!videoMatch && !numericMatch) return false;
+    const index = Number((videoMatch || numericMatch)[1]) - 1;
 
-    if (session.stage === "result") {
+    if (session.stage === "result" || videoMatch) {
       const selected = session.results[index];
-      if (!selected) return reply("⚠️ That result number isn't available. Reply with a number from the list.");
+      if (!selected) return reply("⚠️ That result number isn't available. Choose 1–" + session.results.length + ".");
 
       try {
         const video = await pornhub.video(selected.url);
@@ -142,7 +148,7 @@ export default {
         if (!options.length) {
           session.stage = "result";
           session.updatedAt = Date.now();
-          return reply("⚠️ The library returned no usable media stream options for this video.\n↩️ You can still select another result (1–4) for 2 minutes.");
+          return reply("⚠️ The library returned no usable media stream options for this video.\n↩️ Select another result (1–" + session.results.length + ") within 2 minutes.");
         }
 
         session.stage = "quality";
@@ -161,7 +167,8 @@ export default {
     }
 
     if (session.stage === "quality") {
-      const option = session.selected?.options?.[index];
+      const optionIndex = Number(numericMatch[1]) - 1;
+      const option = session.selected?.options?.[optionIndex];
       if (!option) return reply("⚠️ Choose one of the option numbers shown above.");
 
       session.updatedAt = Date.now();
@@ -169,7 +176,7 @@ export default {
         "\n📺 Quality: " + formatOption(option) +
         "\n🔗 Video URL: " + session.selected.url +
         "\n🌐 Stream URL: " + option.url +
-        "\n\nℹ️ pornhub.js provides stream metadata, not a downloader. Sending the video file is not connected yet. You can still choose another option or result for 2 minutes.");
+        "\n\nℹ️ pornhub.js provides stream metadata, not a downloader. Sending the video file is not connected yet. Choose another option (number), another video (v1–v" + session.results.length + "), or type back within 2 minutes.");
     }
 
     return false;
