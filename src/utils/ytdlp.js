@@ -31,7 +31,7 @@ export function buildFormatSelector(height) {
 
 export async function inspectVideo(url) {
   const { stdout } = await execFileAsync("yt-dlp", [
-    "--no-warnings", "--no-playlist", "--skip-download", "--dump-single-json", url
+    "--no-warnings", "--no-playlist", "--force-ipv4", "--socket-timeout", "30", "--skip-download", "--dump-single-json", url
   ], { maxBuffer: 50 * 1024 * 1024, timeout: 120_000 });
   return JSON.parse(stdout);
 }
@@ -49,6 +49,8 @@ export async function downloadVideo(url, height, { onProgress } = {}) {
       const child = spawn("yt-dlp", [
         "--no-warnings",
         "--no-playlist",
+        "--force-ipv4",
+        "--socket-timeout", "30",
         "--newline",
         "--progress",
         "--progress-template", "download:%(progress._percent_str)s",
