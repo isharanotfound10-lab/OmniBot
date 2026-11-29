@@ -62,6 +62,10 @@ async function convertWithWebsite(videoUrl) {
     if (!field) throw new Error("SaveFromHub's video URL field was not found.");
 
     await field.fill(videoUrl);
+    const conversionResponse = page.waitForResponse(
+      item => item.url().includes("/api/convert") && item.request().method() === "POST",
+      { timeout: CONVERSION_TIMEOUT_MS }
+    );
     const submit = page.getByRole("button", { name: /download|convert|get download link/i }).first();
     if (await submit.count()) {
       await submit.click();
@@ -71,10 +75,7 @@ async function convertWithWebsite(videoUrl) {
       await fallback.click();
     }
 
-    const response = await page.waitForResponse(
-      item => item.url().includes("/api/convert") && item.request().method() === "POST",
-      { timeout: CONVERSION_TIMEOUT_MS }
-    );
+    const response = await conversionResponse;
     if (!response.ok()) throw new Error("SaveFromHub conversion returned HTTP " + response.status() + ".");
     const payload = await response.json();
     const options = extractDownloadOptions(payload);
