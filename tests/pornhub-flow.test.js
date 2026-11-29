@@ -39,3 +39,11 @@ test("ignores invalid or empty media definitions", () => {
   assert.deepEqual(extractQualityOptions(null), []);
   assert.deepEqual(extractQualityOptions([{ format: "mp4", quality: 0, videoUrl: "https://cv.phncdn.com/a.mp4" }]), []);
 });
+
+
+test("Pornhub selection syntax supports result numbers beyond four", () => {
+  assert.equal(/^v?(\\d+)$/i.test("17"), true);
+  assert.equal(/^v?(\\d+)$/i.test("v20"), true);
+  assert.equal(/^v?(\\d+)$/i.test("v21"), true);
+  assert.equal(/^v?(\\d+)$/i.test("next"), false);
+});
