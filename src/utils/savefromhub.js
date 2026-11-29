@@ -32,7 +32,10 @@ export function extractDownloadOptions(payload) {
       item.height, item.title
     ].filter(value => value !== undefined && value !== null).join(" ");
     const match = String(label).match(/(?:^|\D)(\d{3,4})\s*p?(?:\D|$)/i);
-    const height = Number(item.height || (match && match[1]));
+    const numericHeight = Number(item.height);
+    const height = Number.isInteger(numericHeight) && numericHeight > 0
+      ? numericHeight
+      : (match ? Number(match[1]) : NaN);
     if (!Number.isInteger(height) || height < 144 || height > 4320) continue;
     options.push({ height, url: downloadUrl });
   }
