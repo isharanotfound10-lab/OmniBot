@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCommandHandler } from "../src/core/command-handler.js";
-import { extractQualityOptions } from "../src/plugins/adult/pornhub.js";
+import { buildFormatSelector, getAvailableQualities } from "../src/utils/ytdlp.js";
 
 test("routes plain-text replies to stateful plugins", async () => {
   let received = "";
@@ -18,31 +18,28 @@ test("does not consume plain text when no stateful plugin handles it", async () 
   assert.equal(await handler({ text: "hello", reply: async () => {} }), false);
 });
 
-test("extracts supported stream formats and sorts them by quality", () => {
-  const options = extractQualityOptions([
-    { format: "hls", quality: [480, 1080, 720], videoUrl: "https://cv.phncdn.com/master.m3u8" },
-    { format: "mp4", quality: 720, videoUrl: "https://cv.phncdn.com/video-720.mp4" },
-    { format: "mp4", quality: 360, videoUrl: "https://cv.phncdn.com/video-360.mp4" },
-    { format: "mp4", quality: 1080, remote: true, videoUrl: "https://cv.phncdn.com/remote.json" },
-    { format: "mp4", quality: 1080, videoUrl: "http://cv.phncdn.com/insecure.mp4" },
-    { format: "mp4", quality: 1080, videoUrl: "https://evil.example/video.mp4" }
-  ]);
-
-  assert.equal(options.length, 3);
-  assert.deepEqual(options[0].qualities, [1080, 720, 480]);
-  assert.equal(options[0].format, "hls");
-  assert.deepEqual(options[1].qualities, [720]);
-  assert.equal(options[1].format, "mp4");
+test("yt-dlp quality discovery returns unique video heights in descending order", () => {
+  assert.deepEqual(getAvailableQualities({ formats: [
+    { height: 720, vcodec: "avc1" },
+    { height: 1080, vcodec: "avc1" },
+    { height: 720, vcodec: "avc1" },
+    { height: 480, vcodec: "none" },
+    { height: null, vcodec: "avc1" }
+  ] }), [1080, 720]);
 });
 
-test("ignores invalid or empty media definitions", () => {
-  assert.deepEqual(extractQualityOptions(null), []);
-  assert.deepEqual(extractQualityOptions([{ format: "mp4", quality: 0, videoUrl: "https://cv.phncdn.com/a.mp4" }]), []);
+test("yt-dlp quality discovery can use the selected format height as fallback", () => {
+  assert.deepEqual(getAvailableQualities({ height: 720, formats: [] }), [720]);
 });
 
-test("Pornhub selection syntax supports result numbers beyond four", () => {
-  assert.equal(/^v?(\d+)$/i.test("17"), true);
-  assert.equal(/^v?(\d+)$/i.test("v20"), true);
-  assert.equal(/^v?(\d+)$/i.test("v21"), true);
-  assert.equal(/^v?(\d+)$/i.test("next"), false);
+test("yt-dlp format selector pins exact quality and includes an audio fallback", () => {
+  assert.equal(buildFormatSelector(1080), "bestvideo[height=1080]+bestaudio/best[height=1080]");
+  assert.throws(() => buildFormatSelector(0), /Invalid video quality/);
+});
+
+test("Pornhub result selection syntax supports numbers beyond four", () => {
+  assert.equal(/^v?([0-9]+)$/i.test("17"), true);
+  assert.equal(/^v?([0-9]+)$/i.test("v20"), true);
+  assert.equal(/^v?([0-9]+)$/i.test("v21"), true);
+  assert.equal(/^v?([0-9]+)$/i.test("next"), false);
 });
