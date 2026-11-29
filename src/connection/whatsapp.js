@@ -63,7 +63,7 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     auth: state,
     printQRInTerminal: false,
     logger,
-    browser: ["OmniBot", "Chrome", "1.0.0"],
+    browser: ["Ubuntu", "Chrome", "20.0.04"],
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false
