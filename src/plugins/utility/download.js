@@ -60,11 +60,12 @@ async function fetchDirectFile(input) {
     });
     if (REDIRECTS.has(response.status)) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
       if (!location || hop === MAX_REDIRECTS) throw new Error("The link redirected too many times.");
       url = await validateUrl(new URL(location, url).toString());
       continue;
     }
-    if (!response.ok) throw new Error("The download server returned HTTP " + response.status + ".");
+    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("The download server returned HTTP " + response.status + "."); }
     if (!response.body) throw new Error("The server returned an empty response.");
     return response;
   }
@@ -81,7 +82,7 @@ function filenameFrom(response, url) {
   } else if (plain) name = plain[1];
   if (!name) {
     const last = new URL(url).pathname.split("/").filter(Boolean).pop();
-    name = last ? decodeURIComponent(last) : "download";
+    try { name = last ? decodeURIComponent(last) : "download"; } catch { name = "download.bin"; }
   }
   name = path.basename(String(name).replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim();
   name = name.replace(/[<>:"|?*]/g, "_").slice(0, 120);
@@ -116,9 +117,10 @@ export default {
 
       const response = await fetchDirectFile(input);
       const contentLength = Number(response.headers.get("content-length") || 0);
-      if (contentLength > maxBytes) throw new Error("That file is " + formatSize(contentLength) + ", above the current " + maxMb + " MB limit.");
+      if (contentLength > maxBytes) { await response.body.cancel().catch(() => {}); throw new Error("That file is " + formatSize(contentLength) + ", above the current " + maxMb + " MB limit."); }
       const mimeType = (response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
       if (mimeType === "text/html" || mimeType === "application/json") {
+        await response.body.cancel().catch(() => {});
         throw new Error("The link returned a web page or JSON response, not a direct file. Use a link that starts the file download.");
       }
 
