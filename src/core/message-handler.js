@@ -24,6 +24,7 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
   for(const msg of messages||[]){
    if(!msg.message||msg.key?.remoteJid==="status@broadcast")continue;
    const chat=msg.key.remoteJid;
+   const isGroup=chat.endsWith("@g.us");
    const revoke=msg.message?.protocolMessage;
    if(revoke&&(revoke.type===0||revoke.type==="REVOKE")){
     const original=revoke.key;const cached=messageCache.get(original?.remoteJid+":"+original?.id);
@@ -46,10 +47,8 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
    }
    if(!owner&&(settings.maintenance||settings.mode==="private"))continue;
    if(!owner&&settings.blocked?.includes(sender))continue;
-   const isGroup=chat.endsWith("@g.us");
    if(isGroup&&!owner){const groups=await readJson(groupsFile,{});if(groups[chat]?.muted&&text.slice(activePrefix.length).trim().split(/\s+/)[0].toLowerCase()!=="unmute")continue;}
    const limited=rateLimiter.check(chat+":"+sender);
-   const reply=async(content,options={})=>sock.sendMessage(chat,{text:String(content),...options},{quoted:msg});
    if(!limited.allowed&&!owner){await reply("⏳ Please wait "+Math.ceil(limited.retryAfterMs/1000)+"s before using another command.");continue;}
    await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,logger,prefix:activePrefix});
   }
