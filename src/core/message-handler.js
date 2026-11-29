@@ -24,6 +24,12 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
   for(const msg of messages||[]){
    if(!msg.message||msg.key?.remoteJid==="status@broadcast")continue;
    const chat=msg.key.remoteJid;
+   const revoke=msg.message?.protocolMessage;
+   if(revoke&&(revoke.type===0||revoke.type==="REVOKE")){
+    const original=revoke.key;const cached=messageCache.get(original?.remoteJid+":"+original?.id);
+    if(cached){try{const settings=await readJson(dataFile,{});if(settings.antidelete){const deletedText=getText(cached);if(deletedText)await sock.sendMessage(original.remoteJid,{text:"🛡️ *Deleted message recovered*\n"+deletedText});else await sock.sendMessage(original.remoteJid,{forward:cached});}}catch(e){logger.warn({err:e},"Could not recover deleted message");}}
+    continue;
+   }
    const cacheKey=chat+":"+msg.key.id;messageCache.set(cacheKey,msg);
    if(messageCache.size>3000)messageCache.delete(messageCache.keys().next().value);
    const senderJid=msg.key.participant||(msg.key?.fromMe?sock.user?.id:chat)||chat;
