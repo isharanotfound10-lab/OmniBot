@@ -38,7 +38,11 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
    if(msg.key?.fromMe&&!owner)continue;
    const text=getText(msg);const settings=await readJson(dataFile,{mode:"public",blocked:[]});
    if(settings.autoread)try{await sock.readMessages([msg.key]);}catch{}
-   const activePrefix=settings.prefix||config.prefix;if(!text.startsWith(activePrefix))continue;
+   const activePrefix=settings.prefix||config.prefix;
+   if(!text.startsWith(activePrefix)){
+    await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,logger,prefix:activePrefix});
+    continue;
+   }
    if(!owner&&(settings.maintenance||settings.mode==="private"))continue;
    if(!owner&&settings.blocked?.includes(sender))continue;
    const isGroup=chat.endsWith("@g.us");
