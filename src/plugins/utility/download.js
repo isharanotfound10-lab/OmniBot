@@ -52,14 +52,14 @@ async function validateUrl(value) {
   return url;
 }
 
-async function fetchDirectFile(input) {
+async function fetchDirectFile(input, extraHeaders = {}) {
   let url = await validateUrl(input);
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetch(url, {
       redirect: "manual",
       signal,
-      headers: { "User-Agent": "OmniBot/1.0 (direct file download)" }
+      headers: { "User-Agent": "OmniBot/1.0 (direct file download)", ...extraHeaders }
     });
     if (REDIRECTS.has(response.status)) {
       const location = response.headers.get("location");
@@ -106,6 +106,86 @@ function progressText(downloaded, total) {
     return `⬇️ *Downloading:* ${current} / ${totalMb} MB (${percent}%)`;
   }
   return `⬇️ *Downloaded:* ${current} MB (total size not provided by server)`;
+}
+
+
+const PARALLEL_RANGE_COUNT = 4;
+const RANGE_MIN_SIZE_BYTES = 8 * 1024 * 1024;
+
+async function downloadFileFast(input, workDir, filePath, maxBytes, onProgress) {
+  const probe = await fetchDirectFile(input, { Range: "bytes=0-0" });
+  const match = (probe.headers.get("content-range") || "").match(/^bytes 0-0\/(\d+)$/i);
+  const total = match ? Number(match[1]) : 0;
+  const supportsRanges = probe.status === 206 && total > 0;
+  const mimeType = (probe.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
+  const fileName = filenameFrom(probe, probe.url || input);
+  const etag = probe.headers.get("etag");
+  const modified = probe.headers.get("last-modified");
+  const finalUrl = probe.url || input;
+  await probe.body?.cancel().catch(() => {});
+  if (total > maxBytes) throw new Error("That file is " + formatSize(total) + ", above the current download limit.");
+  if (mimeType === "text/html" || mimeType === "application/json") throw new Error("The link returned a web page or JSON response, not a direct file.");
+
+  if (!supportsRanges || total < RANGE_MIN_SIZE_BYTES) {
+    const response = await fetchDirectFile(input);
+    const length = Number(response.headers.get("content-length") || 0);
+    if (length > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("That file is " + formatSize(length) + ", above the current download limit.");
+    }
+    const type = (response.headers.get("content-type") || mimeType).split(";")[0].trim().toLowerCase();
+    if (type === "text/html" || type === "application/json") {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("The link returned a web page or JSON response, not a direct file.");
+    }
+    let bytes = 0;
+    const meter = new Transform({ transform(chunk, enc, cb) {
+      bytes += chunk.length; onProgress(bytes, length);
+      if (bytes > maxBytes) return cb(new Error("The file exceeded the download limit."));
+      cb(null, chunk);
+    }});
+    await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(filePath, { flags: "wx" }));
+    return { fileName: filenameFrom(response, response.url || input), mimeType: type || "application/octet-stream", size: bytes, mode: "single connection (server does not support ranges or file is small)" };
+  }
+
+  const chunkSize = Math.ceil(total / PARALLEL_RANGE_COUNT);
+  const chunks = [];
+  for (let i = 0; i < PARALLEL_RANGE_COUNT; i++) {
+    const start = i * chunkSize, end = Math.min(total - 1, start + chunkSize - 1);
+    if (start <= end) chunks.push({ start, end, path: path.join(workDir, `range-${i}.tmp`) });
+  }
+  let bytesDownloaded = 0;
+  try {
+    const outcomes = await Promise.allSettled(chunks.map(async chunk => {
+      const headers = { Range: `bytes=${chunk.start}-${chunk.end}` };
+      if (etag) headers["If-Range"] = etag;
+      else if (modified) headers["If-Range"] = modified;
+      const response = await fetchDirectFile(input, headers);
+      const expected = `bytes ${chunk.start}-${chunk.end}/${total}`;
+      if (response.status !== 206 || (response.headers.get("content-range") || "").toLowerCase() !== expected.toLowerCase() || (response.url && response.url !== finalUrl)) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("The server did not return consistent byte ranges. Please retry the download.");
+      }
+      if (etag && response.headers.get("etag") && response.headers.get("etag") !== etag) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("The file changed during download. Please retry.");
+      }
+      const meter = new Transform({ transform(chunkData, enc, cb) {
+        bytesDownloaded += chunkData.length; onProgress(bytesDownloaded, total);
+        if (bytesDownloaded > maxBytes) return cb(new Error("The file exceeded the download limit."));
+        cb(null, chunkData);
+      }});
+      await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(chunk.path, { flags: "wx" }));
+      const info = await stat(chunk.path);
+      if (info.size !== chunk.end - chunk.start + 1) throw new Error("A download segment was incomplete. Please retry.");
+    }));
+    const failed = outcomes.find(item => item.status === "rejected");
+    if (failed) throw failed.reason;
+    await pipeline(...chunks.map(chunk => createReadStream(chunk.path)), createWriteStream(filePath, { flags: "wx" }));
+    return { fileName, mimeType: mimeType || "application/octet-stream", size: total, mode: `${chunks.length} parallel connections` };
+  } finally {
+    await Promise.all(chunks.map(chunk => rm(chunk.path, { force: true }).catch(() => {})));
+  }
 }
 
 async function splitIfNeeded(filePath, fileName, workDir, size) {
@@ -182,28 +262,8 @@ export default {
           await updateStatus(`⏬ *${itemLabel}: Downloading*\n🔗 ${input.slice(0, 180)}\nProgress updates every 10 seconds.`, { file: index + 1, totalFiles: inputs.length });
           const maxMb = Math.min(Math.max(Number(config?.maxDownloadMb) || 4096, 1), 4096);
           const maxBytes = maxMb * 1024 * 1024;
-          const response = await fetchDirectFile(input);
-          totalBytes = Number(response.headers.get("content-length") || 0);
-          if (totalBytes > maxBytes) {
-            await response.body.cancel().catch(() => {});
-            throw new Error("That file is " + formatSize(totalBytes) + ", above the current " + maxMb + " MB limit.");
-          }
-          const mimeType = (response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
-          if (mimeType === "text/html" || mimeType === "application/json") {
-            await response.body.cancel().catch(() => {});
-            throw new Error("The link returned a web page or JSON response, not a direct file. Use a direct file-download link.");
-          }
-
           workDir = await mkdtemp(path.join(config.tempDir, "omnibot-download-"));
-          const fileName = filenameFrom(response, input);
-          const filePath = path.join(workDir, fileName);
-          const limiter = new Transform({
-            transform(chunk, encoding, callback) {
-              downloaded += chunk.length;
-              if (downloaded > maxBytes) return callback(new Error("The file exceeded the " + maxMb + " MB download limit."));
-              callback(null, chunk);
-            }
-          });
+          const filePath = path.join(workDir, "download.tmp");
 
           progressTimer = setInterval(() => {
             const current = (downloaded / 1_000_000).toFixed(1);
@@ -213,20 +273,29 @@ export default {
               const percent = Math.min(100, (downloaded / totalBytes) * 100).toFixed(1);
               line = `⬇️ *${itemLabel}: ${current} / ${totalMb} MB (${percent}%)*`;
             } else {
-              line = `⬇️ *${itemLabel}: ${current} MB downloaded* (server didn't provide total size)`;
+              line = `⬇️ *${itemLabel}: ${current} MB downloaded*`;
             }
             void updateStatus(line, { file: index + 1, downloadedBytes: downloaded, totalBytes });
           }, PROGRESS_INTERVAL_MS);
           progressTimer.unref?.();
 
-          await pipeline(Readable.fromWeb(response.body), limiter, createWriteStream(filePath, { flags: "wx" }));
+          const maxMb = Math.min(Math.max(Number(config?.maxDownloadMb) || 4096, 1), 4096);
+          const maxBytes = maxMb * 1024 * 1024;
+          const result = await downloadFileFast(input, workDir, filePath, maxBytes, (current, total) => {
+            downloaded = current;
+            totalBytes = total;
+          });
           clearInterval(progressTimer);
           progressTimer = undefined;
-          if (!downloaded) throw new Error("The server returned an empty file.");
+          if (!result.size) throw new Error("The server returned an empty file.");
 
-          const fileStat = await stat(filePath);
-          const parts = await splitIfNeeded(filePath, fileName, workDir, fileStat.size);
-          await updateStatus(`✅ *${itemLabel}: Download complete*\n📦 ${formatSize(fileStat.size)}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length });
+          const fileName = result.fileName;
+          const mimeType = result.mimeType;
+          const finalPath = path.join(workDir, fileName);
+          await import("node:fs/promises").then(({ rename }) => rename(filePath, finalPath));
+          const fileStat = await stat(finalPath);
+          const parts = await splitIfNeeded(finalPath, fileName, workDir, fileStat.size);
+          await updateStatus(`✅ *${itemLabel}: Download complete*\n📦 ${formatSize(fileStat.size)}\n⚡ Method: ${result.mode}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length, mode: result.mode });
 
           for (let partIndex = 0; partIndex < parts.length; partIndex++) {
             const part = parts[partIndex];
