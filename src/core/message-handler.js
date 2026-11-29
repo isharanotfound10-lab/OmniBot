@@ -24,8 +24,9 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const owner = isOwner(sender, config.ownerNumber);
       if (msg.key?.fromMe && !owner) continue;
       const text = getText(msg);
-      if (!text.startsWith(config.prefix)) continue;
       const settings = await getSettings(config.dataDir);
+      const activePrefix = settings.prefix || config.prefix;
+      if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
       const isGroup = chat.endsWith("@g.us");
@@ -36,7 +37,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         await reply("⏳ Please wait " + Math.ceil(limited.retryAfterMs / 1000) + "s before using another command.");
         continue;
       }
-      await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger });
+      await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger, prefix: activePrefix });
     }
   };
 }
