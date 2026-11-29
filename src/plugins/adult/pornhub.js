@@ -1,18 +1,17 @@
 const SEARCH_URL = "https://www.pornhub.com/video/search";
 const ALLOWED_HOSTS = new Set(["www.pornhub.com", "pornhub.com"]);
-const CDN_SUFFIXES = [".phncdn.com", ".pornhub.com"];
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const sessions = new Map();
 
 function cleanText(value = "") {
   return String(value).replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/\\s+/g, " ").trim();
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/\s+/g, " ").trim();
 }
 function attr(fragment, names) {
   for (const name of names) {
-    const match = fragment.match(new RegExp(name + String.raw\`\\s*=\\s*["']([^"']+)["']\`, "i"));
+    const match = fragment.match(new RegExp(name + "\\s*=\\s*[\"']([^\"']+)[\"']", "i"));
     if (match) return cleanText(match[1]);
   }
   return "";
@@ -28,7 +27,7 @@ function safeVideoUrl(value) {
 function extractSearchResults(html) {
   const results = [];
   const seen = new Set();
-  const anchorPattern = /<a\\b[^>]*href=["']([^"']*view_video\\.php\\?[^"']*viewkey=[^"'&]+[^"']*)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+  const anchorPattern = /<a\b[^>]*href=["']([^"']*view_video\.php\?[^"']*viewkey=[^"'&]+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (const match of html.matchAll(anchorPattern)) {
     const url = safeVideoUrl(match[1]);
     if (!url || seen.has(url)) continue;
@@ -36,8 +35,7 @@ function extractSearchResults(html) {
     const end = Math.min(html.length, match.index + match[0].length + 1200);
     const card = html.slice(start, end);
     const title = attr(match[0], ["title", "aria-label"]) ||
-      attr(card, ["data-title", "data-video-title"]) ||
-      cleanText(match[2]);
+      attr(card, ["data-title", "data-video-title"]) || cleanText(match[2]);
     if (!title || title.length < 3) continue;
     const thumbnailRaw = attr(card, ["data-thumb_url", "data-thumb", "data-src", "data-mediumthumb", "src"]);
     let thumbnail = "";
@@ -55,13 +53,13 @@ function extractSearchResults(html) {
 }
 function parseFlashvars(html) {
   const patterns = [
-    /var\\s+flashvars_\\d+\\s*=\\s*(\\{[\\s\\S]*?\\});/,
-    /(?:window\\.)?flashvars_\\d+\\s*=\\s*(\\{[\\s\\S]*?\\});/
+    /var\s+flashvars_\d+\s*=\s*(\{[\s\S]*?\});/,
+    /(?:window\.)?flashvars_\d+\s*=\s*(\{[\s\S]*?\});/
   ];
   for (const pattern of patterns) {
     const match = html.match(pattern);
     if (!match) continue;
-    try { return JSON.parse(match[1].replace(/,\\s*([}\\]])/g, "$1")); } catch {}
+    try { return JSON.parse(match[1].replace(/,\s*([}\]])/g, "$1")); } catch {}
   }
   return null;
 }
@@ -99,10 +97,10 @@ export default {
   aliases: ["pornhub"],
   category: "adult",
   description: "Search Pornhub and select a video",
-  async execute({ args, chat, sender, isGroup, reply, sock, msg, logger }) {
+  async execute({ args, chat, sender, isGroup, reply, logger }) {
     if (isGroup) return reply("🔞 Pornhub search is available in private chats only.");
     const query = args.join(" ").trim();
-    if (!query) return reply("🔎 *Usage:* .ph <search query>\\nExample: .ph stepsis");
+    if (!query) return reply("🔎 *Usage:* .ph <search query>\nExample: .ph stepsis");
     if (query.length > 100) return reply("⚠️ Search query is too long (maximum 100 characters).");
     try {
       const url = new URL(SEARCH_URL);
@@ -113,13 +111,13 @@ export default {
       pruneSessions();
       sessions.set(sessionKey(chat, sender), { stage: "result", query, results, updatedAt: Date.now() });
       const lines = results.map((item, index) => "🔸 *" + (index + 1) + "* ❯❯◦ " + item.title);
-      return reply("🫣 *PORNHub Search Results*\\n🔎 Query: *" + query + "*\\n\\n🔢 Reply with a number to select a result\\n\\n" + lines.join("\\n"));
+      return reply("🫣 *PORNHub Search Results*\n🔎 Query: *" + query + "*\n\n🔢 Reply with a number to select a result\n\n" + lines.join("\n"));
     } catch (error) {
       logger?.warn?.({ err: error }, "Pornhub search failed");
-      return reply("❌ *Pornhub search failed.*\\n" + String(error?.message || "Please try again later.").slice(0, 180));
+      return reply("❌ *Pornhub search failed.*\n" + String(error?.message || "Please try again later.").slice(0, 180));
     }
   },
-  async handleMessage({ chat, sender, text, reply, sock, msg, logger }) {
+  async handleMessage({ chat, sender, text, reply, sock, logger }) {
     const key = sessionKey(chat, sender);
     const session = sessions.get(key);
     if (!session || Date.now() - session.updatedAt > SESSION_TTL_MS) {
@@ -139,11 +137,11 @@ export default {
         const duration = cleanText(flashvars?.video_duration || selected.duration || "Unknown");
         const qualities = mediaQualityList(flashvars);
         const thumbnail = selected.thumbnail || flashvars?.image_url || flashvars?.thumb;
-        if (thumbnail && typeof thumbnail === "string" && /^https:\\/\\//i.test(thumbnail) &&
+        if (thumbnail && typeof thumbnail === "string" && /^https:\/\//i.test(thumbnail) &&
             (thumbnail.includes(".phncdn.com/") || thumbnail.includes(".pornhub.com/"))) {
-          await sock.sendMessage(chat, { image: { url: thumbnail }, caption: "🎬 *" + title + "*\\n⏱️ Duration: " + duration });
+          await sock.sendMessage(chat, { image: { url: thumbnail }, caption: "🎬 *" + title + "*\n⏱️ Duration: " + duration });
         } else {
-          await reply("🎬 *" + title + "*\\n⏱️ Duration: " + duration);
+          await reply("🎬 *" + title + "*\n⏱️ Duration: " + duration);
         }
         if (!qualities.length) {
           sessions.delete(key);
@@ -152,7 +150,7 @@ export default {
         session.stage = "quality";
         session.selected = { ...selected, title, duration, qualities };
         session.updatedAt = Date.now();
-        return reply("🎥 *Select available quality*\\n" + qualities.map((quality, i) => (i + 1) + ". " + quality + "p").join("\\n") + "\\n\\n↩️ Reply with a number.");
+        return reply("🎥 *Select available quality*\n" + qualities.map((quality, i) => (i + 1) + ". " + quality + "p").join("\n") + "\n\n↩️ Reply with a number.");
       } catch (error) {
         logger?.warn?.({ err: error }, "Pornhub video details failed");
         sessions.delete(key);
@@ -163,8 +161,8 @@ export default {
       const quality = session.selected.qualities[index];
       if (!quality) return reply("⚠️ Choose one of the quality numbers shown above.");
       sessions.delete(key);
-      return reply("✅ Selected *" + quality + "p* for:\\n🎬 " + session.selected.title +
-        "\\n\\n⏳ Quality selection is ready. The video-download adapter is not connected yet; I'll add it after the search and metadata flow is tested.");
+      return reply("✅ Selected *" + quality + "p* for:\n🎬 " + session.selected.title +
+        "\n\n⏳ Quality selection is ready. The video-download adapter is not connected yet; I'll add it after the search and metadata flow is tested.");
     }
     return false;
   }
