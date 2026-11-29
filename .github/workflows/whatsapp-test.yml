@@ -17,8 +17,8 @@ jobs:
     timeout-minutes: 120
     env:
       AUTH_METHOD: pairing
-      PAIRING_PHONE_NUMBER: ${{ secrets.PAIRING_PHONE_NUMBER }}
-      OWNER_NUMBER: ${{ secrets.OWNER_NUMBER }}
+      PAIRING_PHONE_NUMBER: \${{ secrets.PAIRING_PHONE_NUMBER }}
+      OWNER_NUMBER: \${{ secrets.OWNER_NUMBER }}
       PREFIX: "."
       LOG_LEVEL: info
     steps:
@@ -37,15 +37,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install FFmpeg and yt-dlp
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          sudo curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-          sudo chmod a+rx /usr/local/bin/yt-dlp
-          yt-dlp --version
-          ffmpeg -version
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
       - name: Start OmniBot
         run: npm start
