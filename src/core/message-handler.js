@@ -41,8 +41,9 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
    if(settings.autoread)try{await sock.readMessages([msg.key]);}catch{}
    const activePrefix=settings.prefix||config.prefix;
    const reply=async(content,options={})=>sock.sendMessage(chat,{text:String(content),...options},{quoted:msg});
+   const react=async(emoji)=>{try{await sock.sendMessage(chat,{react:{text:emoji,key:msg.key}});}catch(error){logger.debug({err:error},"Could not react to command message");}};
    if(!text.startsWith(activePrefix)){
-    await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,logger,prefix:activePrefix});
+    await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,react,logger,prefix:activePrefix});
     continue;
    }
    if(!owner&&(settings.maintenance||settings.mode==="private"))continue;
