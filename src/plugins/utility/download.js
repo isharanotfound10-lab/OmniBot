@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, rename } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
@@ -279,8 +279,6 @@ export default {
           }, PROGRESS_INTERVAL_MS);
           progressTimer.unref?.();
 
-          const maxMb = Math.min(Math.max(Number(config?.maxDownloadMb) || 4096, 1), 4096);
-          const maxBytes = maxMb * 1024 * 1024;
           const result = await downloadFileFast(input, workDir, filePath, maxBytes, (current, total) => {
             downloaded = current;
             totalBytes = total;
@@ -292,7 +290,7 @@ export default {
           const fileName = result.fileName;
           const mimeType = result.mimeType;
           const finalPath = path.join(workDir, fileName);
-          await import("node:fs/promises").then(({ rename }) => rename(filePath, finalPath));
+          await rename(filePath, finalPath);
           const fileStat = await stat(finalPath);
           const parts = await splitIfNeeded(finalPath, fileName, workDir, fileStat.size);
           await updateStatus(`✅ *${itemLabel}: Download complete*\n📦 ${formatSize(fileStat.size)}\n⚡ Method: ${result.mode}\n${parts.length > 1 ? `✂️ Split into ${parts.length} parts. Sending now...` : "📤 Sending to WhatsApp now..."}`, { file: index + 1, bytes: fileStat.size, parts: parts.length, mode: result.mode });
