@@ -29,11 +29,17 @@ export function createCommandHandler({ plugins, prefix, logger }) {
       return false;
     }
     const plugin = lookup.get(parsed.name);
-    if (!plugin) return false;
+    if (!plugin) {
+      await context.react?.("❓");
+      return false;
+    }
     try {
+      await context.react?.("👀");
       await plugin.execute({ ...context, plugins, args: parsed.args, command: parsed.name });
+      if (parsed.name !== "ping" && parsed.name !== "p") await context.react?.("✅");
     } catch (error) {
       logger.error({ err: error, command: parsed.name }, "Command failed");
+      await context.react?.("❌");
       await context.reply("❌ That command failed. Please try again later.");
     }
     return true;
