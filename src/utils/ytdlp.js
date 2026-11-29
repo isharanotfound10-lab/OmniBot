@@ -73,7 +73,7 @@ export async function downloadVideo(url, height, { onProgress } = {}) {
           const percent = Math.min(100, Math.max(0, Math.floor(Number(match[1]) / 10) * 10));
           if (percent > lastProgress) {
             lastProgress = percent;
-            onProgress?.(percent);
+            Promise.resolve(onProgress?.(percent)).catch(() => {});
           }
         }
       });
