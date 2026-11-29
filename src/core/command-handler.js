@@ -2,7 +2,7 @@ export function parseCommand(text, prefix = ".") {
   if (typeof text !== "string" || !text.startsWith(prefix)) return null;
   const body = text.slice(prefix.length).trim();
   if (!body) return null;
-  const [rawName, ...args] = body.split(/\s+/);
+  const [rawName, ...args] = body.split(/\\s+/);
   return { name: rawName.toLowerCase(), args };
 }
 
@@ -15,7 +15,20 @@ export function createCommandHandler({ plugins, prefix, logger }) {
 
   return async function handleCommand(context) {
     const parsed = parseCommand(context.text, context.prefix || prefix);
-    if (!parsed) return false;
+    if (!parsed) {
+      // Stateful plugins may consume a plain-text reply (for example, a numbered selection).
+      for (const plugin of plugins) {
+        if (typeof plugin.handleMessage !== "function") continue;
+        try {
+          if (await plugin.handleMessage({ ...context, plugins })) return true;
+        } catch (error) {
+          logger.error({ err: error, plugin: plugin.name }, "Plugin message handler failed");
+          await context.reply("❌ That selection could not be processed. Please try again.");
+          return true;
+        }
+      }
+      return false;
+    }
     const plugin = lookup.get(parsed.name);
     if (!plugin) return false;
     try {
