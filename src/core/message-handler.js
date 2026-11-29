@@ -24,6 +24,7 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
   for(const msg of messages||[]){
    if(!msg.message||msg.key?.remoteJid==="status@broadcast")continue;
    const chat=msg.key.remoteJid;
+   const isGroup=chat.endsWith("@g.us");
    const revoke=msg.message?.protocolMessage;
    if(revoke&&(revoke.type===0||revoke.type==="REVOKE")){
     const original=revoke.key;const cached=messageCache.get(original?.remoteJid+":"+original?.id);
@@ -38,15 +39,19 @@ export function createMessageHandler({sock,commandHandler,rateLimiter,config,log
    if(msg.key?.fromMe&&!owner)continue;
    const text=getText(msg);const settings=await readJson(dataFile,{mode:"public",blocked:[]});
    if(settings.autoread)try{await sock.readMessages([msg.key]);}catch{}
-   const activePrefix=settings.prefix||config.prefix;if(!text.startsWith(activePrefix))continue;
+   const activePrefix=settings.prefix||config.prefix;
+   const reply=async(content,options={})=>sock.sendMessage(chat,{text:String(content),...options},{quoted:msg});
+   const react=async(emoji)=>{try{await sock.sendMessage(chat,{react:{text:emoji,key:msg.key}});}catch(error){logger.debug({err:error},"Could not react to command message");}};
+   if(!text.startsWith(activePrefix)){
+    await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,react,logger,prefix:activePrefix});
+    continue;
+   }
    if(!owner&&(settings.maintenance||settings.mode==="private"))continue;
    if(!owner&&settings.blocked?.includes(sender))continue;
-   const isGroup=chat.endsWith("@g.us");
    if(isGroup&&!owner){const groups=await readJson(groupsFile,{});if(groups[chat]?.muted&&text.slice(activePrefix.length).trim().split(/\s+/)[0].toLowerCase()!=="unmute")continue;}
    const limited=rateLimiter.check(chat+":"+sender);
-   const reply=async(content,options={})=>sock.sendMessage(chat,{text:String(content),...options},{quoted:msg});
    if(!limited.allowed&&!owner){await reply("⏳ Please wait "+Math.ceil(limited.retryAfterMs/1000)+"s before using another command.");continue;}
-   await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,logger,prefix:activePrefix});
+   await commandHandler({sock,msg,chat,sender,senderJid,text,isGroup,isOwner:owner,reply,react,logger,prefix:activePrefix});
   }
  };
 }

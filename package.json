@@ -4,17 +4,21 @@
   "private": true,
   "description": "A modular, multi-user WhatsApp automation bot built with Baileys.",
   "type": "module",
-  "engines": { "node": ">=20.11.0" },
+  "engines": {
+    "node": ">=20.11.0"
+  },
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/connection/whatsapp.js"
+    "check": "node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/plugins/adult/pornhub.js && node --check src/utils/savefromhub.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.22",
     "dotenv": "16.4.7",
     "pino": "9.6.0",
-    "qrcode-terminal": "0.12.0"
+    "pornhub.js": "1.15.0",
+    "qrcode-terminal": "0.12.0",
+    "playwright": "^1.56.1"
   }
 }

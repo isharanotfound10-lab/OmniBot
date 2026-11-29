@@ -15,13 +15,31 @@ export function createCommandHandler({ plugins, prefix, logger }) {
 
   return async function handleCommand(context) {
     const parsed = parseCommand(context.text, context.prefix || prefix);
-    if (!parsed) return false;
+    if (!parsed) {
+      for (const plugin of plugins) {
+        if (typeof plugin.handleMessage !== "function") continue;
+        try {
+          if (await plugin.handleMessage({ ...context, plugins })) return true;
+        } catch (error) {
+          logger.error({ err: error, plugin: plugin.name }, "Plugin message handler failed");
+          await context.reply("❌ That selection could not be processed. Please try again.");
+          return true;
+        }
+      }
+      return false;
+    }
     const plugin = lookup.get(parsed.name);
-    if (!plugin) return false;
+    if (!plugin) {
+      await context.react?.("❓");
+      return false;
+    }
     try {
+      await context.react?.("👀");
       await plugin.execute({ ...context, plugins, args: parsed.args, command: parsed.name });
+      if (parsed.name !== "ping" && parsed.name !== "p") await context.react?.("✅");
     } catch (error) {
       logger.error({ err: error, command: parsed.name }, "Command failed");
+      await context.react?.("❌");
       await context.reply("❌ That command failed. Please try again later.");
     }
     return true;
