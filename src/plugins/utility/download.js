@@ -188,6 +188,37 @@ async function downloadFileFast(input, workDir, filePath, maxBytes, onProgress) 
     })());
     await pipeline(combined, createWriteStream(filePath, { flags: "wx" }));
     return { fileName, mimeType: mimeType || "application/octet-stream", size: total, mode: `${chunks.length} parallel connections` };
+  } catch (error) {
+    const reason = String(error?.message || "");
+    const canFallback = /consistent byte ranges|file changed during download|segment was incomplete/i.test(reason);
+    if (!canFallback) throw error;
+
+    await Promise.all(chunks.map(chunk => rm(chunk.path, { force: true }).catch(() => {})));
+    const response = await fetchDirectFile(input);
+    const length = Number(response.headers.get("content-length") || 0);
+    if (length > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("That file is " + formatSize(length) + ", above the current download limit.");
+    }
+    const type = (response.headers.get("content-type") || mimeType).split(";")[0].trim().toLowerCase();
+    if (type === "text/html" || type === "application/json") {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("The link returned a web page or JSON response, not a direct file.");
+    }
+    let fallbackBytes = 0;
+    const meter = new Transform({ transform(chunk, enc, cb) {
+      fallbackBytes += chunk.length;
+      onProgress(fallbackBytes, length || total);
+      if (fallbackBytes > maxBytes) return cb(new Error("The file exceeded the download limit."));
+      cb(null, chunk);
+    }});
+    await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(filePath, { flags: "wx" }));
+    return {
+      fileName: filenameFrom(response, response.url || input),
+      mimeType: type || mimeType || "application/octet-stream",
+      size: fallbackBytes,
+      mode: "single connection (parallel ranges were inconsistent)"
+    };
   } finally {
     await Promise.all(chunks.map(chunk => rm(chunk.path, { force: true }).catch(() => {})));
   }
