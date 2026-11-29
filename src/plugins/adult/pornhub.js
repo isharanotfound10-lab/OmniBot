@@ -1,6 +1,6 @@
 const SEARCH_URL = "https://www.pornhub.com/video/search";
 const ALLOWED_HOSTS = new Set(["www.pornhub.com", "pornhub.com"]);
-const SESSION_TTL_MS = 10 * 60 * 1000;
+const SESSION_TTL_MS = 2 * 60 * 1000;
 const sessions = new Map();
 
 function cleanText(value = "") {
@@ -174,8 +174,10 @@ export default {
           await reply("🎬 *" + title + "*\n⏱️ Duration: " + duration);
         }
         if (!qualities.length) {
-          sessions.delete(key);
-          return reply("⚠️ I couldn't read available MP4 qualities from this page. Try another result.");
+          session.stage = "result";
+          session.selected = null;
+          session.updatedAt = Date.now();
+          return reply("⚠️ I couldn't read available MP4 qualities from that video.\\n↩️ You can select another result by replying 1–4. Your search stays active for 2 minutes.");
         }
         session.stage = "quality";
         session.selected = { ...selected, title, duration, qualities, sources };
@@ -183,8 +185,10 @@ export default {
         return reply("🎥 *Select available quality*\n" + qualities.map((quality, i) => (i + 1) + ". " + quality + "p").join("\n") + "\n\n↩️ Reply with a number.");
       } catch (error) {
         logger?.warn?.({ err: error }, "Pornhub video details failed");
-        sessions.delete(key);
-        return reply("❌ Couldn't load that video's details. " + String(error?.message || "").slice(0, 150));
+        session.stage = "result";
+        session.selected = null;
+        session.updatedAt = Date.now();
+        return reply("❌ Couldn't load that video's details. You can still choose another result (1–4) for 2 minutes. " + String(error?.message || "").slice(0, 120));
       }
     }
     if (session.stage === "quality") {
