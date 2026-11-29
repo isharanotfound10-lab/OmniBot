@@ -1,13 +1,10 @@
-const section=(title,rows)=>"\\n┏━━━━━━━━━━━━━━━━━━━━┓\\n┃ "+title+" ┃\\n┗━━━━━━━━━━━━━━━━━━━━┛\\n"+rows.join("\\n")+"\\n";
+const section=(title,rows)=>"\n┏━━━━━━━━━━━━━━━━━━━━┓\n┃ "+title+" ┃\n┗━━━━━━━━━━━━━━━━━━━━┛\n"+rows.join("\n")+"\n";
 export default {
  name:"help",aliases:["menu","commands"],category:"general",description:"Show all OmniBot commands",
  async execute({reply,config,prefix}) {
   const p=prefix||config.prefix||".";
   const basic=[
-   "✅ *"+p+"alive* — Bot online?",
-   "✅ *"+p+"status* — Bot online?",
-   "ℹ️ *"+p+"about* — About the bot",
-   "👑 *"+p+"owner* — Who owns the bot?"
+   "✅ *"+p+"alive* — Bot online?","✅ *"+p+"status* — Bot online?","ℹ️ *"+p+"about* — About the bot","👑 *"+p+"owner* — Who owns the bot?"
   ];
   const everyday=[
    "📋 *"+p+"help* — Show menu","📋 *"+p+"menu* — Show menu","📋 *"+p+"commands* — Show menu",
@@ -38,17 +35,16 @@ export default {
    "📥 *"+p+"download* — Download a direct link to this chat (owner only)","🔞 *"+p+"ph <query>* — Search Pornhub (private chat only)",
    "🌦️ *"+p+"weather* — Current weather","🕒 *"+p+"time* — Time in a time zone","📖 *"+p+"define* — Word definition",
    "📚 *"+p+"wiki* — Wikipedia summary","🖼️ *"+p+"sticker* — Make sticker (not ready)",
-   "🖼️ *"+p+"toimg* — Sticker to picture (not ready)","🎵 *"+p+"tomp3* — Video to audio (not ready)",
-   "🎵 *"+p+"toaudio* — Video to audio (not ready)"
+   "🖼️ *"+p+"toimg* — Sticker to picture (not ready)","🎵 *"+p+"tomp3* — Video to audio (not ready)","🎵 *"+p+"toaudio* — Video to audio (not ready)"
   ];
   const fun=[
    "😂 *"+p+"joke* — Random joke","💭 *"+p+"quote* — Random quote","🧠 *"+p+"fact* — Random fact",
    "💘 *"+p+"ship* — Compatibility game","🎱 *"+p+"8ball* — Ask the magic 8-ball","🪙 *"+p+"coinflip* — Flip a coin"
   ];
-  const text="╔════════════════════╗\\n║ 🤖  *OMNIBOT*  🤖 ║\\n╚════════════════════╝\\n⚡ Type a command • Prefix: *"+p+"*\\n"+
+  const text="╔════════════════════╗\n║ 🤖  *OMNIBOT*  🤖 ║\n╚════════════════════╝\n⚡ Type a command • Prefix: *"+p+"*\n"+
    section("💚 BASIC 💚",basic)+section("🛠️ EVERYDAY TOOLS 🛠️",everyday)+section("👥 GROUP TOOLS 👥",group)+
    section("🔒 OWNER ONLY 🔒",owner)+section("🎉 FUN & USEFUL 🎉",useful.concat(fun))+
-   "\\n━━━━━━━━━━━━━━━━━━━━\\n💡 Replace the dot with your current prefix.\\n🔒 Owner commands work only for the configured bot owner.\\n⭐ *Items marked “not ready” are still being developed.*";
+   "\n━━━━━━━━━━━━━━━━━━━━\n💡 Replace the dot with your current prefix.\n🔒 Owner commands work only for the configured bot owner.\n⭐ *Items marked “not ready” are still being developed.*";
   return reply(text);
  }
 };
