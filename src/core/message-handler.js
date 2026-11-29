@@ -13,6 +13,12 @@ function getText(message) {
     || m?.videoMessage?.caption || m?.documentMessage?.caption || "";
 }
 
+function matchesOwnerNumber(jid, ownerNumber) {
+  if (!jid || !ownerNumber) return false;
+  const number = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
+  return number === String(ownerNumber).replace(/\D/g, "");
+}
+
 export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger }) {
   return async function onMessage({ messages, type }) {
     if (type !== "notify") return;
@@ -21,7 +27,13 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const chat = msg.key.remoteJid;
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
-      const owner = isOwner(sender, config.ownerNumber);
+      // WhatsApp groups may identify the same person with an LID and a phone JID.
+      // A message sent by the linked account itself (fromMe) is also the bot owner.
+      const owner = Boolean(msg.key?.fromMe) ||
+        isOwner(sender, config.ownerNumber) ||
+        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumber) ||
+        matchesOwnerNumber(sock.user?.id, config.ownerNumber) ||
+        matchesOwnerNumber(sock.user?.lid, config.ownerNumber);
       if (msg.key?.fromMe && !owner) continue;
       const text = getText(msg);
       const settings = await getSettings(config.dataDir);
