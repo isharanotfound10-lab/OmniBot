@@ -109,7 +109,7 @@ function progressText(downloaded, total) {
 }
 
 
-const PARALLEL_RANGE_COUNT = 4;
+const PARALLEL_RANGE_COUNT = 6;
 const RANGE_MIN_SIZE_BYTES = 8 * 1024 * 1024;
 
 async function downloadFileFast(input, workDir, filePath, maxBytes, onProgress) {
