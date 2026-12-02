@@ -50,14 +50,23 @@ function episodeMenu(episodes) {
   const lines = episodes.map((episode, index) =>
     (index + 1) + ". " + (episode.label || ("Episode " + episode.number))
   );
+  lines.push((episodes.length + 1) + ". ALL");
   return [
     "🎬 XAnime — choose an episode",
     "",
     ...lines,
     "",
-    "Reply with an episode number, or reply ALL for every episode.",
+    "Reply with an episode(s) number",
     "This selection expires in 20 minutes."
   ].join("\n");
+}
+
+function sharedQualities(episodes) {
+  if (!episodes.length) return [];
+  const supported = ["480p", "720p", "1080p"];
+  return supported.filter(quality =>
+    episodes.every(episode => episode.qualities?.includes(quality))
+  );
 }
 
 function qualityMenu(qualities, allMode) {
@@ -96,29 +105,26 @@ export default {
       if (existing.stage === "episode") {
         let selectedEpisodes;
         let allMode = false;
-        if (/^(all|all episodes|all eps)$/i.test(answer)) {
+        const allOption = existing.episodes.length + 1;
+        if (/^(all|all episodes|all eps)$/i.test(answer) || answer === String(allOption)) {
           allMode = true;
           selectedEpisodes = existing.episodes;
-          if (!existing.commonQualities.length) {
-            pending.delete(key);
-            return reply("❌ No quality (480p, 720p or 1080p) is available across every episode.");
+        } else if (/^\d+(?:[\s,]+\d+)*$/.test(answer)) {
+          const indexes = [...new Set(answer.split(/[\s,]+/).map(value => Number(value) - 1))];
+          if (indexes.some(index => index < 0 || index >= existing.episodes.length)) {
+            return reply("❌ Choose episode numbers from 1 to " + existing.episodes.length +
+              ", or " + allOption + " for ALL.");
           }
-        } else if (/^\d+$/.test(answer)) {
-          const index = Number(answer) - 1;
-          if (index < 0 || index >= existing.episodes.length) {
-            return reply("❌ Choose a number from 1 to " + existing.episodes.length + ", or reply ALL.");
-          }
-          selectedEpisodes = [existing.episodes[index]];
-          if (!selectedEpisodes[0].qualities?.length) {
-            return reply("❌ No supported download quality was found for that episode.");
-          }
+          selectedEpisodes = indexes.map(index => existing.episodes[index]);
         } else {
-          return reply("❌ Reply with an episode number (1–" + existing.episodes.length + ") or ALL.");
+          return reply("❌ Reply with episode number(s), separated by commas, or choose " + allOption + " for ALL.");
         }
 
-        const qualities = allMode
-          ? existing.commonQualities
-          : selectedEpisodes[0].qualities.filter(q => ["480p", "720p", "1080p"].includes(q));
+        const qualities = sharedQualities(selectedEpisodes);
+        if (!qualities.length) {
+          pending.delete(key);
+          return reply("❌ No supported quality (480p, 720p or 1080p) is available across that selection.");
+        }
         if (!qualities.length) return reply("❌ No supported quality is available for that selection.");
         const prompt = await reply(qualityMenu(qualities, allMode));
         pending.set(key, {
