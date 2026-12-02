@@ -98,8 +98,8 @@ def download_selected(session, page_url, quality, output_dir):
             if not chunk:
                 continue
             total += len(chunk)
-            if total > 100 * 1024 * 1024:
-                raise RuntimeError("Video exceeds the 100 MB test limit.")
+            if total > 500 * 1024 * 1024:
+                raise RuntimeError("Video exceeds the 500 MB safety limit.")
             output.write(chunk)
     response.close()
     if total == 0:
