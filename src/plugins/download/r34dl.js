@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_downloader.py", import.meta.url));
-const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const pending = new Map();
 const PENDING_TTL = 15 * 60 * 1000;
 
@@ -88,9 +88,9 @@ export default {
       ], { timeout: 15 * 60 * 1000, maxBuffer: 2 * 1024 * 1024 });
       const result = JSON.parse(stdout);
       const info = await stat(result.file);
-      const maxBytes = Number(config.maxDownloadMb || 100) * 1024 * 1024;
+      const maxBytes = MAX_VIDEO_BYTES;
       if (!info.size || info.size > Math.min(maxBytes, MAX_VIDEO_BYTES)) {
-        throw new Error("The video is empty or exceeds the configured 100 MB test limit.");
+        throw new Error("The video is empty or exceeds the 500 MB safety limit.");
       }
       const buffer = await readFile(result.file);
       await sock.sendMessage(chat, {
