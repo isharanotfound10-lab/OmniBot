@@ -54,7 +54,9 @@ export default {
         fileName: zipName,
         caption: "✅ Hentai2Read ZIP ready."
       }, { quoted: msg });
-      const summary = (stdout || stderr || "").trim().split("\n").filter(Boolean).slice(-4).join("\n");
+      const summary = (stdout || "").split("\n").filter(line =>
+        /^(Chapter \d+\/\d+:|  Downloaded \d+\/\d+ page\(s\)|DONE:)/.test(line)
+      ).join("\n");
       if (summary) await reply("📦 Download completed.\n" + summary);
     } catch (error) {
       const detail = String(error.stderr || error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
