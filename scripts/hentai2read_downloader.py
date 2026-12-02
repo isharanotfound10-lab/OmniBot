@@ -136,7 +136,8 @@ def main():
     print("Fetching series page...", flush=True)
     html = get(series_url).text; data = payload(html); manga = props(data).get("manga", {})
     soup = BeautifulSoup(html, "html.parser"); node = soup.select_one("h1, title")
-    title = clean((manga.get("title") or manga.get("name")) if isinstance(manga, dict) else None or (node.get_text(" ",strip=True) if node else "") or urlparse(series_url).path.rstrip("/").split("/")[-1])
+    title_value = (manga.get("title") or manga.get("name")) if isinstance(manga, dict) else None
+    title = clean(title_value or (node.get_text(" ",strip=True) if node else "") or urlparse(series_url).path.rstrip("/").split("/")[-1])
     listing = chapters(html, series_url)
     if not listing: raise RuntimeError("No chapters found; Hentai2Read page structure may have changed.")
     print(f"Found {len(listing)} chapter(s): {title}", flush=True)
