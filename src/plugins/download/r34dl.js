@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat, readFile } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,7 +62,7 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a selected Rule34Video video quality",
-  async execute({ args, reply, sock, chat, msg, config, isOwner, senderJid, sender }) {
+  async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender }) {
     if (!isOwner) return reply("🔒 This download command is owner-only while being tested.");
     const input = args.join(" ").trim();
     const url = extractUrl(input);
@@ -142,21 +142,31 @@ export default {
       if (!info.size || info.size > MAX_VIDEO_BYTES) {
         throw new Error("The video is empty or exceeds the 500 MB safety limit.");
       }
-      const buffer = await readFile(filePath);
-      await sock.sendMessage(chat, {
-        document: buffer,
+
+      await editStatus(sock, chat, promptKey,
+        `📤 Download complete. Uploading ${selected.label} to WhatsApp…\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+
+      // Pass a local file URL to Baileys instead of loading a potentially
+      // very large MP4 into RAM as a single Buffer.
+      const sent = await sock.sendMessage(chat, {
+        document: { url: filePath },
         mimetype: "video/mp4",
         fileName: path.basename(filePath),
         caption: `✅ Rule34Video · ${selected.label} · ${(info.size / (1024 * 1024)).toFixed(1)} MB`
       });
+
+      if (!sent?.key?.id) {
+        throw new Error("WhatsApp did not return a message ID for the MP4 upload.");
+      }
+
       await editStatus(sock, chat, promptKey,
-        `✅ Rule34Video download finished!\nQuality: ${selected.label}\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+        `✅ Rule34Video file sent to WhatsApp!\nQuality: ${selected.label}\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
     } catch (error) {
       const detail = String(error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
       try {
-        await editStatus(sock, chat, promptKey, "❌ Rule34Video download failed.\n" + detail.slice(0, 700));
+        await editStatus(sock, chat, promptKey, "❌ Rule34Video download/upload failed.\n" + detail.slice(0, 700));
       } catch {
-        await reply("❌ Rule34Video download failed.\n" + detail.slice(0, 700));
+        await reply("❌ Rule34Video download/upload failed.\n" + detail.slice(0, 700));
       }
     } finally {
       await rm(workDir, { recursive: true, force: true });
