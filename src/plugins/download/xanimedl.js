@@ -144,6 +144,7 @@ export default {
           quality,
           allMode: existing.allMode,
           promptKey: existing.promptKey,
+          key,
           reply,
           sock,
           chat,
@@ -197,7 +198,8 @@ export default {
     }
   },
 
-  async downloadAll({ episodes, quality, allMode, promptKey, reply, sock, chat, msg, config }) {
+  async downloadAll({ episodes, quality, allMode, promptKey, key, reply, sock, chat, msg, config }) {
+    active.add(key);
     const workDir = await mkdtemp(path.join(config.tempDir, "xanime-"));
     let completed = 0;
     let lastPercent = -1;
@@ -261,6 +263,7 @@ export default {
         String(error.message || "Unknown error").slice(0, 700));
     } finally {
       await rm(workDir, { recursive: true, force: true });
+      active.delete(key);
     }
   }
 };
