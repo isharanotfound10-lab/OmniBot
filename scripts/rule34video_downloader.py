@@ -15,14 +15,14 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept-Language": "en-US,en;q=0.9",
 }
-QUALITY_RE = re.compile(r"(?i)\\b(\\d{3,4}p|4k)\\b")
+QUALITY_RE = re.compile(r"(?i)\b(\d{3,4}p|4k)\b")
 
 
 def validate_video_url(value):
     parsed = urlparse(value)
     if parsed.scheme not in ("http", "https") or parsed.hostname not in ("rule34video.com", "www.rule34video.com"):
         raise ValueError("Only Rule34Video video links are supported.")
-    if not re.search(r"/video/\\d+/", parsed.path):
+    if not re.search(r"/video/\d+/", parsed.path):
         raise ValueError("That does not look like a Rule34Video video page.")
     return value
 
@@ -47,9 +47,9 @@ def get_options(session, page_url):
 
         label_node = anchor.select_one(".vp-sheet__meta")
         size = label_node.get_text(" ", strip=True) if label_node else ""
-        label = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True))
+        label = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True))
         if size:
-            label = re.sub(r"\\s*" + re.escape(size) + r"\\s*$", "", label).strip()
+            label = re.sub(r"\s*" + re.escape(size) + r"\s*$", "", label).strip()
 
         quality_match = QUALITY_RE.search(label)
         if not quality_match:
@@ -93,7 +93,7 @@ def download_selected(session, page_url, quality, output_dir):
         raise RuntimeError("The selected download link returned a webpage instead of a video file. The site may require a browser session.")
 
     disposition = response.headers.get("Content-Disposition", "")
-    filename_match = re.search(r'filename\\*?=(?:UTF-8\\'\\')?"?([^";]+)', disposition, re.I)
+    filename_match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disposition, re.I)
     filename = unquote(filename_match.group(1).strip().strip('"')) if filename_match else ""
     if not filename:
         filename = parse_qs(urlparse(selected["url"]).query).get("download_filename", [""])[0]
