@@ -261,7 +261,7 @@ export default {
 
       await editStatus(sock, chat, promptKey,
         "✅ XAnime download complete!\n" +
-        (allMode ? "Episodes sent: " + completed : "Episode sent successfully.") +
+        (episodes.length > 1 ? "Episodes sent: " + completed : "Episode sent successfully.") +
         "\nQuality: " + quality);
     } catch (error) {
       await editStatus(sock, chat, promptKey,
