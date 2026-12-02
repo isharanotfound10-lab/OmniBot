@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm, stat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_downloader.py", import.meta.url));
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const pending = new Map();
@@ -25,9 +23,38 @@ function parseOptions(stdout) {
 }
 
 function formatOptions(options) {
-  return options.map((item, index) =>
-    `${index + 1}. ${item.label} — ${item.size}`
-  ).join("\n");
+  return options.map((item, index) => `${index + 1}. ${item.label} — ${item.size}`).join("\n");
+}
+
+function runDownloader(args, onProgress) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [scriptPath, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let progressBuffer = "";
+    child.stdout.on("data", chunk => {
+      const value = chunk.toString();
+      stdout += value;
+      progressBuffer += value;
+      const updates = progressBuffer.split(/[\r\n]+/);
+      progressBuffer = updates.pop() || "";
+      for (const line of updates) {
+        const match = line.match(/Downloaded\s+([\d.]+)\s*\/\s*([\d.]+)\s*MB\s*\(([\d.]+)%\)/i);
+        if (match) onProgress?.({ downloaded: Number(match[1]), total: Number(match[2]), percent: Number(match[3]) });
+      }
+    });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error((stderr || stdout || `Downloader exited with code ${code}`).trim()));
+    });
+  });
+}
+
+async function editStatus(sock, chat, key, text) {
+  if (!key) return;
+  await sock.sendMessage(chat, { text, edit: key });
 }
 
 export default {
@@ -51,49 +78,58 @@ export default {
           !/^\/(?:video|videos)\/\d+/.test(parsed.pathname)) {
         return reply("❌ Only Rule34Video video-page links are supported.");
       }
-
-      const quality = input.slice(input.indexOf(url) + url.length).trim();
       try {
-        if (quality) {
-          return await this.download({ url, quality, reply, sock, chat, msg, config });
-        }
-        const { stdout } = await execFileAsync("python3", [scriptPath, url, "--list"], {
-          timeout: 60 * 1000, maxBuffer: 2 * 1024 * 1024
-        });
+        const { stdout } = await runDownloader([url, "--list"]);
         const options = parseOptions(stdout);
         if (!options.length) throw new Error("The downloader returned no quality options.");
-        pending.set(key, { url, options, createdAt: Date.now() });
-        return reply("🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
-          "\n\nReply with the number or quality (for example: .r34dl 1080p). This selection expires in 15 minutes.");
+        const prompt = await reply("🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
+          "\n\nReply only with the number (1, 2, 3 or 4). This selection expires in 15 minutes.");
+        pending.set(key, { url, options, promptKey: prompt?.key, createdAt: Date.now() });
+        return prompt;
       } catch (error) {
-        const detail = String(error.stderr || error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
-        return reply("❌ Could not load Rule34Video download options.\n" + detail.slice(0, 800));
+        return reply("❌ Could not load Rule34Video download options.\n" + String(error.message).slice(0, 800));
       }
     }
 
     if (existing && Date.now() - existing.createdAt <= PENDING_TTL) {
-      const selection = input.toLowerCase().replace(/^\.r34dl\s*/i, "").trim();
-      const index = /^\d+$/.test(selection) ? Number(selection) - 1 : -1;
-      const selected = index >= 0 ? existing.options[index] :
-        existing.options.find(item => item.quality.toLowerCase() === selection || item.label.toLowerCase() === selection);
-      if (!selected) {
-        return reply("❌ I couldn't match that quality. Reply with one of the listed numbers or quality labels.");
+      const selection = input.trim();
+      if (!/^[1-4]$/.test(selection)) {
+        return reply("❌ Reply to the Rule34Video quality menu with only 1, 2, 3 or 4.");
       }
+      const selected = existing.options[Number(selection) - 1];
+      if (!selected) return reply("❌ That quality number is not available in this menu.");
       pending.delete(key);
-      return this.download({ url: existing.url, quality: selected.quality, selected, reply, sock, chat, msg, config });
+      return this.download({
+        url: existing.url, selected, promptKey: existing.promptKey,
+        reply, sock, chat, config
+      });
     }
 
     if (existing) pending.delete(key);
-    return reply("ℹ️ Send a Rule34Video video link first. Example: .r34dl https://rule34video.com/video/1234567/video-name/");
+    return reply("ℹ️ Send a Rule34Video video link first.");
   },
 
-  async download({ url, quality, selected = {}, reply, sock, chat, msg, config }) {
+  async download({ url, selected, promptKey, reply, sock, chat, config }) {
     const workDir = await mkdtemp(path.join(config.tempDir, "r34-"));
+    let lastPercent = -1;
+    let lastEditAt = 0;
     try {
-      await reply("📥 Fetching the selected Rule34Video quality. I'll send the MP4 when it's ready.");
-      const { stdout } = await execFileAsync("python3", [
-        scriptPath, url, "--quality", quality, "-o", workDir
-      ], { timeout: 15 * 60 * 1000, maxBuffer: 2 * 1024 * 1024 });
+      await editStatus(sock, chat, promptKey,
+        `📥 Rule34Video — downloading ${selected.label} (${selected.size})…\nProgress: starting`);
+      const { stdout } = await runDownloader([
+        url, "--quality", selected.quality, "-o", workDir
+      ], async progress => {
+        const now = Date.now();
+        if (progress.percent >= lastPercent + 5 || now - lastEditAt >= 5000) {
+          lastPercent = progress.percent;
+          lastEditAt = now;
+          try {
+            await editStatus(sock, chat, promptKey,
+              `📥 Rule34Video — downloading ${selected.label} (${selected.size})…\n` +
+              `${progress.percent.toFixed(1)}% · ${progress.downloaded.toFixed(1)} / ${progress.total.toFixed(1)} MB`);
+          } catch {}
+        }
+      });
 
       const savedMatch = stdout.match(/^Saved:\s*(.+)\s*$/m);
       if (!savedMatch) throw new Error("Downloader finished but did not report the saved MP4 path.");
@@ -107,17 +143,21 @@ export default {
         throw new Error("The video is empty or exceeds the 500 MB safety limit.");
       }
       const buffer = await readFile(filePath);
-      const filename = path.basename(filePath);
       await sock.sendMessage(chat, {
         document: buffer,
         mimetype: "video/mp4",
-        fileName: filename,
-        caption: `✅ Rule34Video download ready — ${selected.label || quality}${selected.size ? ` (${selected.size})` : ""}.`
-      }, { quoted: msg });
-      await reply(`📦 Download completed.\nQuality: ${selected.label || quality}\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+        fileName: path.basename(filePath),
+        caption: `✅ Rule34Video · ${selected.label} · ${(info.size / (1024 * 1024)).toFixed(1)} MB`
+      });
+      await editStatus(sock, chat, promptKey,
+        `✅ Rule34Video download finished!\nQuality: ${selected.label}\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
     } catch (error) {
-      const detail = String(error.stderr || error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
-      await reply("❌ Rule34Video download failed.\n" + detail.slice(0, 900));
+      const detail = String(error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
+      try {
+        await editStatus(sock, chat, promptKey, "❌ Rule34Video download failed.\n" + detail.slice(0, 700));
+      } catch {
+        await reply("❌ Rule34Video download failed.\n" + detail.slice(0, 700));
+      }
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
