@@ -38,26 +38,35 @@ def get_options(session, page_url):
         raise RuntimeError("Could not find the video's Download menu. The page layout may have changed or the site blocked the request.")
 
     options = []
-    # Only anchors explicitly marked as download items; generic vp-sheet items
-    # also include actions such as "Report this video".
-    for anchor in sheet.select('a.tag_item.tag_item_download.vp-sheet__item[href]'):
+    # The site has used more than one class combination for the same
+    # download rows. Inspect anchors in the download sheet and identify
+    # actual quality rows by their visible text / accessibility metadata.
+    for anchor in sheet.select("a[href]"):
         href = urljoin(response.url, anchor.get("href", "").strip())
         if urlparse(href).scheme not in ("http", "https"):
             continue
 
-        label_node = anchor.select_one(".vp-sheet__meta")
-        size = label_node.get_text(" ", strip=True) if label_node else ""
-        label = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True))
-        if size:
-            label = re.sub(r"\s*" + re.escape(size) + r"\s*$", "", label).strip()
-
-        quality_match = QUALITY_RE.search(label)
+        label = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+        metadata = " ".join(str(anchor.get(attr, "")) for attr in (
+            "title", "aria-label", "data-quality", "data-resolution"
+        ))
+        searchable = " ".join((label, metadata, href))
+        quality_match = QUALITY_RE.search(searchable)
         if not quality_match:
             continue
+
+        # Ignore unrelated actions even if their URL happens to contain digits.
+        classes = set(anchor.get("class", []))
+        if not ({"tag_item_download", "vp-sheet__item"} & classes):
+            continue
+
+        size_node = anchor.select_one(".vp-sheet__meta, .tag_item_size, .size")
+        size = size_node.get_text(" ", strip=True) if size_node else ""
         quality = quality_match.group(1).lower()
+        display_label = label or metadata or quality
         options.append({
             "quality": quality,
-            "label": label,
+            "label": display_label,
             "size": size,
             "url": href,
         })
