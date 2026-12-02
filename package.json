@@ -9,7 +9,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/plugins/download/r34dl.js"
+    "check": "node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/plugins/download/r34dl.js && node --check src/plugins/download/hldl.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.22",
