@@ -1,0 +1,4 @@
+# Public bot configuration. This phone number is visible to anyone who can view this repository.
+BOT_NUMBER=+94761053433
+AUTH_METHOD=pairing
+PREFIX=.
