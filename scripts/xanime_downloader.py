@@ -137,8 +137,8 @@ def fetch_page(session: requests.Session, url: str) -> tuple[str, BeautifulSoup]
     return response.url, BeautifulSoup(response.text, "html.parser")
 
 
-def inspect_episode(session: requests.Session, episode: dict[str, str]) -> dict[str, object]:
-    final_url, soup = fetch_page(session, episode["url"])
+def inspect_episode(episode: dict[str, str]) -> dict[str, object]:
+    final_url, soup = fetch_page(make_session(), episode["url"])
     options = parse_download_options(soup, final_url)
     return {
         **episode,
@@ -159,7 +159,7 @@ def inspect_gallery(url: str) -> dict[str, object]:
     results: list[dict[str, object]] = []
     failures: list[str] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(inspect_episode, session, episode): episode for episode in episodes}
+        futures = {pool.submit(inspect_episode, episode): episode for episode in episodes}
         for future in concurrent.futures.as_completed(futures):
             episode = futures[future]
             try:
@@ -206,7 +206,8 @@ def download_episode(url: str, quality: str, output_dir: Path) -> Path:
             from urllib.parse import unquote
             filename = unquote(match.group(1).strip().strip('"'))
         else:
-            filename = Path(urlparse(selected["url"]).path).name or f"xanime_{quality}.mp4"
+            query_name = (parse_qs(urlparse(selected["url"]).query).get("name") or [""])[0]
+            filename = query_name or f"xanime_{quality}"
         filename = Path(filename).name
         if not filename.lower().endswith(".mp4"):
             filename += ".mp4"
