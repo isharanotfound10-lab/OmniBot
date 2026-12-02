@@ -126,6 +126,14 @@ export default {
           return reply("❌ No supported quality (480p, 720p or 1080p) is available across that selection.");
         }
         if (!qualities.length) return reply("❌ No supported quality is available for that selection.");
+        // Remove the episode menu once the user has made a valid selection.
+        if (existing.promptKey) {
+          try {
+            await sock.sendMessage(chat, { delete: existing.promptKey });
+          } catch {}
+        }
+        // Start a fresh quality-selection message. This same message becomes
+        // the live download/upload status message after a quality is chosen.
         const prompt = await reply(qualityMenu(qualities, allMode));
         pending.set(key, {
           ...existing,
