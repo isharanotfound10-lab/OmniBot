@@ -43,11 +43,17 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const settings = await getSettings(config.dataDir);
       const activePrefix = settings.prefix || config.prefix;
 
-      // Only treat a bare 1-4 as a Rule34Video selection when it directly
-      // replies to the bot's quality menu. Other numeric messages are ignored.
+      // Interpret downloader selections only when they reply to the matching bot menu.
+      const quotedText = getQuotedText(msg);
       if (owner && /^[1-4]$/.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*choose a quality/i.test(getQuotedText(msg))) {
+          /Rule34Video\s*[—-]\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "r34dl " + text.trim();
+      } else if (owner && /^(?:all|all episodes|all eps|\d+)$/i.test(text.trim()) &&
+          /XAnime\s*[—-]\s*choose an episode/i.test(quotedText)) {
+        text = activePrefix + "xanimedl reply " + text.trim();
+      } else if (owner && /^(?:480p|720p|1080p)$/i.test(text.trim()) &&
+          /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
+        text = activePrefix + "xanimedl reply " + text.trim();
       }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
