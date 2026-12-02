@@ -62,6 +62,8 @@ def get_options(session, page_url):
 
         size_node = anchor.select_one(".vp-sheet__meta, .tag_item_size, .size")
         size = size_node.get_text(" ", strip=True) if size_node else ""
+        if size:
+            label = re.sub(r"\\s*" + re.escape(size) + r"\\s*$", "", label).strip()
         quality = quality_match.group(1).lower()
         display_label = label or metadata or quality
         options.append({
