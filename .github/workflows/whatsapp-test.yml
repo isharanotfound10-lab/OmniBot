@@ -17,23 +17,17 @@ jobs:
     timeout-minutes: 30
     env:
       AUTH_METHOD: pairing
-      PAIRING_PHONE_NUMBER: ${{ secrets.PAIRING_PHONE_NUMBER }}
-      OWNER_NUMBER: ${{ secrets.OWNER_NUMBER }}
       PREFIX: "."
       LOG_LEVEL: info
     steps:
-      - name: Check required secrets
+      - uses: actions/checkout@v4
+      - name: Check bot settings
         shell: bash
         run: |
-          if [ -z "$PAIRING_PHONE_NUMBER" ]; then
-            echo "::error::Add PAIRING_PHONE_NUMBER in repository Actions secrets."
+          if ! grep -Eq '^BOT_NUMBER=[+]?[0-9]{8,15}$' settings.txt; then
+            echo "::error::Set BOT_NUMBER in the root settings.txt file using international format (for example, +947XXXXXXXX)."
             exit 1
           fi
-          if [ -z "$OWNER_NUMBER" ]; then
-            echo "::error::Add OWNER_NUMBER in repository Actions secrets."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
