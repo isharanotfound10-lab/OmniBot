@@ -73,9 +73,10 @@ function qualityMenu(qualities, allMode) {
   return [
     "🎞️ XAnime — choose a quality" + (allMode ? " (available in every episode)" : ""),
     "",
-    ...qualities.map(quality => "• " + quality),
+    ...qualities.map((quality, index) => (index + 1) + ". " + quality),
     "",
-    "Reply with 480p, 720p or 1080p."
+    "Reply with " + qualities.map((_, index) => index + 1).join(", ") +
+      (qualities.length > 1 ? " or " + qualities.length : "") + "."
   ].join("\n");
 }
 
@@ -148,9 +149,15 @@ export default {
       }
 
       if (existing.stage === "quality") {
-        const quality = answer.replace(/\s+/g, "");
+        const choice = answer.replace(/\s+/g, "");
+        const numericChoice = /^\d+$/.test(choice) ? Number(choice) : 0;
+        const quality = numericChoice >= 1 && numericChoice <= existing.qualities.length
+          ? existing.qualities[numericChoice - 1]
+          : choice;
         if (!existing.qualities.includes(quality)) {
-          return reply("❌ That quality is not available. Choose: " + existing.qualities.join(", ") + ".");
+          return reply("❌ Invalid choice. Reply with " +
+            existing.qualities.map((_, index) => index + 1).join(", ") +
+            (existing.qualities.length > 1 ? " or " + existing.qualities.length : "") + ".");
         }
         pending.delete(key);
         return this.downloadAll({
