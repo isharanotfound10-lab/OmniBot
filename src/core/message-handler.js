@@ -13,6 +13,11 @@ function getText(message) {
     || m?.videoMessage?.caption || m?.documentMessage?.caption || "";
 }
 
+function getQuotedText(message) {
+  const quoted = message?.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+  return quoted?.conversation || quoted?.extendedTextMessage?.text || "";
+}
+
 function matchesOwnerNumber(jid, ownerNumber) {
   if (!jid || !ownerNumber) return false;
   const number = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
@@ -27,17 +32,23 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const chat = msg.key.remoteJid;
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
-      // WhatsApp groups may identify the same person with an LID and a phone JID.
-      // A message sent by the linked account itself (fromMe) is also the bot owner.
       const owner = Boolean(msg.key?.fromMe) ||
         isOwner(sender, config.ownerNumber) ||
         matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumber) ||
         matchesOwnerNumber(sock.user?.id, config.ownerNumber) ||
         matchesOwnerNumber(sock.user?.lid, config.ownerNumber);
       if (msg.key?.fromMe && !owner) continue;
-      const text = getText(msg);
+
+      let text = getText(msg);
       const settings = await getSettings(config.dataDir);
       const activePrefix = settings.prefix || config.prefix;
+
+      // Only treat a bare 1-4 as a Rule34Video selection when it directly
+      // replies to the bot's quality menu. Other numeric messages are ignored.
+      if (owner && /^[1-4]$/.test(text.trim()) &&
+          /Rule34Video\s*[—-]\s*choose a quality/i.test(getQuotedText(msg))) {
+        text = activePrefix + "r34dl " + text.trim();
+      }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
