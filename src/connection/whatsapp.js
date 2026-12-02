@@ -17,10 +17,10 @@ const DisconnectReason =
   baileys.default?.DisconnectReason ??
   baileys.default?.default?.DisconnectReason;
 
-const fetchLatestBaileysVersion =
-  baileys.fetchLatestBaileysVersion ??
-  baileys.default?.fetchLatestBaileysVersion ??
-  baileys.default?.default?.fetchLatestBaileysVersion;
+const fetchLatestWaWebVersion =
+  baileys.fetchLatestWaWebVersion ??
+  baileys.default?.fetchLatestWaWebVersion ??
+  baileys.default?.default?.fetchLatestWaWebVersion;
 
 const useMultiFileAuthState =
   baileys.useMultiFileAuthState ??
@@ -30,7 +30,7 @@ const useMultiFileAuthState =
 if (typeof makeWASocket !== "function") {
   throw new TypeError("Could not resolve Baileys makeWASocket export.");
 }
-if (typeof fetchLatestBaileysVersion !== "function" ||
+if (typeof fetchLatestWaWebVersion !== "function" ||
     typeof useMultiFileAuthState !== "function") {
   throw new TypeError("Could not resolve required Baileys v6 exports.");
 }
@@ -55,8 +55,13 @@ export async function startWhatsApp({ config, createMessageHandler }) {
   await mkdir(config.sessionDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
   const method = await chooseAuthMethod(config, state.creds.registered);
-  const { version } = await fetchLatestBaileysVersion();
-  logger.info({ version, method }, "Starting WhatsApp connection");
+  const versionResult = await fetchLatestWaWebVersion();
+  if (!versionResult.isLatest) {
+    const detail = versionResult.error?.message || String(versionResult.error || "unknown fetch error");
+    throw new Error(`Could not retrieve the current WhatsApp Web version; refusing to connect with a potentially outdated version. ${detail}`);
+  }
+  const { version } = versionResult;
+  logger.info({ version, method, versionSource: "live WhatsApp Web" }, "Starting WhatsApp connection");
 
   const sock = makeWASocket({
     version,
