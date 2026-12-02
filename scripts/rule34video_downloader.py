@@ -46,7 +46,7 @@ def get_options(session, page_url):
         if urlparse(href).scheme not in ("http", "https"):
             continue
 
-        label = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+        label = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
         metadata = " ".join(str(anchor.get(attr, "")) for attr in (
             "title", "aria-label", "data-quality", "data-resolution"
         ))
@@ -63,7 +63,7 @@ def get_options(session, page_url):
         size_node = anchor.select_one(".vp-sheet__meta, .tag_item_size, .size")
         size = size_node.get_text(" ", strip=True) if size_node else ""
         if size:
-            label = re.sub(r"\\s*" + re.escape(size) + r"\\s*$", "", label).strip()
+            label = re.sub(r"\s*" + re.escape(size) + r"\s*$", "", label).strip()
         quality = quality_match.group(1).lower()
         display_label = label or metadata or quality
         options.append({
