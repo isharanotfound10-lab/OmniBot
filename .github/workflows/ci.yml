@@ -1,7 +1,7 @@
 name: OmniBot CI
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "Recovery-h2r"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -14,9 +14,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install dependencies
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Node dependencies
         run: npm install --no-audit --no-fund
+      - name: Install downloader dependencies
+        run: python -m pip install -r requirements-download.txt
       - name: Syntax check
         run: npm run check
+      - name: Python downloader syntax check
+        run: python -m py_compile scripts/hentai2read_downloader.py
       - name: Unit tests
         run: npm test
