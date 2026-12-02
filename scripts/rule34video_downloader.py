@@ -1,7 +1,19 @@
 #!/usr/bin/env python3
-"""Fetch Rule34Video download choices or download one selected quality."""
+"""
+Rule34Video downloader.
+
+Usage:
+  python rule34video_downloader.py URL
+  python rule34video_downloader.py URL --list
+  python rule34video_downloader.py URL --quality 1080p
+  python rule34video_downloader.py URL --quality 1080p --cookies cookies.txt
+
+The script re-fetches the video page each time so expiring download tokens are fresh.
+"""
+from __future__ import annotations
+
 import argparse
-import json
+import html
 import re
 import sys
 from pathlib import Path
@@ -10,160 +22,216 @@ from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+BASE_HOST = "rule34video.com"
+PAGE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/130.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
 }
-QUALITY_RE = re.compile(r"(?i)\b(\d{3,4}p|4k)\b")
+DOWNLOAD_HEADERS = {
+    "User-Agent": PAGE_HEADERS["User-Agent"],
+    "Accept": "*/*",
+}
 
+def validate_video_url(url: str) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not (
+        host == BASE_HOST or host.endswith("." + BASE_HOST)
+    ):
+        raise ValueError("Please provide a Rule34Video video URL.")
+    if not re.search(r"/(?:video|videos)/\d+", parsed.path):
+        raise ValueError("URL must point to a Rule34Video video page (/video/ID/).")
+    return url
 
-def validate_video_url(value):
-    parsed = urlparse(value)
-    if parsed.scheme not in ("http", "https") or parsed.hostname not in ("rule34video.com", "www.rule34video.com"):
-        raise ValueError("Only Rule34Video video links are supported.")
-    if not re.search(r"/video/\d+/", parsed.path):
-        raise ValueError("That does not look like a Rule34Video video page.")
+def make_session(cookie_file: str | None) -> requests.Session:
+    session = requests.Session()
+    session.headers.update(PAGE_HEADERS)
+    if cookie_file:
+        # Netscape-format cookies exported from your own browser.
+        session.cookies = requests.cookies.RequestsCookieJar()
+        from http.cookiejar import MozillaCookieJar
+        jar = MozillaCookieJar(cookie_file)
+        jar.load(ignore_discard=True, ignore_expires=True)
+        session.cookies.update(jar)
+    return session
+
+def clean_size(value: str) -> str:
+    value = re.sub(r"\s+", " ", value).strip()
     return value
 
-
-def get_options(session, page_url):
-    response = session.get(page_url, timeout=35)
+def find_options(session: requests.Session, page_url: str) -> list[dict[str, str]]:
+    response = session.get(page_url, timeout=30)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
 
-    download_button = soup.select_one('button.vp-btn.js-vp-sheet[data-sheet="download"]')
-    sheet = soup.select_one(".fs-sheet__body.vp-sheet__body")
-    if not download_button or not sheet:
-        raise RuntimeError("Could not find the video's Download menu. The page layout may have changed or the site blocked the request.")
-
-    options = []
-    # The site has used more than one class combination for the same
-    # download rows. Inspect anchors in the download sheet and identify
-    # actual quality rows by their visible text / accessibility metadata.
-    for anchor in sheet.select("a[href]"):
-        href = urljoin(response.url, anchor.get("href", "").strip())
-        if urlparse(href).scheme not in ("http", "https"):
+    found: dict[str, dict[str, str]] = {}
+    # Prefer the site's explicit download-entry class. Include the generic
+    # download=true fallback because markup/classes may change again.
+    anchors = soup.select("a.tag_item_download[href], a[href*='download=true']")
+    for anchor in anchors:
+        href = anchor.get("href", "").strip()
+        if not href:
+            continue
+        href = urljoin(response.url, html.unescape(href))
+        parsed = urlparse(href)
+        if parsed.scheme not in ("http", "https"):
             continue
 
-        label = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
-        metadata = " ".join(str(anchor.get(attr, "")) for attr in (
-            "title", "aria-label", "data-quality", "data-resolution"
-        ))
-        searchable = " ".join((label, metadata, href))
-        quality_match = QUALITY_RE.search(searchable)
-        if not quality_match:
+        text = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
+        query = parse_qs(parsed.query)
+        filename = query.get("download_filename", [""])[0]
+        haystack = " ".join((text, filename, parsed.path))
+        match = re.search(r"(?i)(4k|(?:\d{3,4})p)", haystack)
+        if not match:
             continue
-
-        # Ignore unrelated actions even if their URL happens to contain digits.
-        classes = set(anchor.get("class", []))
-        if not ({"tag_item_download", "vp-sheet__item"} & classes):
-            continue
+        quality = match.group(1).lower()
+        if quality == "4k":
+            quality = "2160p"
 
         size_node = anchor.select_one(".vp-sheet__meta, .tag_item_size, .size")
-        size = size_node.get_text(" ", strip=True) if size_node else ""
+        size = clean_size(size_node.get_text(" ", strip=True)) if size_node else ""
+        # Some templates put size in the visible text rather than a span.
+        if not size:
+            size_match = re.search(r"(?i)\b\d+(?:\.\d+)?\s*(?:B|KB|MB|GB)\b", text)
+            size = size_match.group(0) if size_match else ""
+
+        label = text or filename or quality
+        label = re.sub(r"\s+", " ", label).strip()
         if size:
             label = re.sub(r"\s*" + re.escape(size) + r"\s*$", "", label).strip()
-        quality = quality_match.group(1).lower()
-        display_label = label or metadata or quality
-        options.append({
+
+        # Keep the first matching link for each quality.
+        found.setdefault(quality, {
             "quality": quality,
-            "label": display_label,
-            "size": size,
+            "size": size or "size not shown",
+            "label": label,
             "url": href,
+            "filename": filename,
         })
 
+    def quality_key(item: dict[str, str]) -> int:
+        return int(re.search(r"\d+", item["quality"]).group(0))
+    return sorted(found.values(), key=quality_key, reverse=True)
+
+def choose_option(options: list[dict[str, str]], requested: str | None) -> dict[str, str]:
     if not options:
-        raise RuntimeError("The Download menu was found, but no quality download links were detected. The site may have changed its markup.")
-    return options
+        raise RuntimeError(
+            "No Rule34Video download links were found in the page HTML. "
+            "The page may require a browser session or may have changed its markup."
+        )
+    if requested:
+        wanted = requested.lower().replace(" ", "")
+        if wanted == "4k":
+            wanted = "2160p"
+        for option in options:
+            if option["quality"].lower() == wanted:
+                return option
+        available = ", ".join(o["quality"] for o in options)
+        raise RuntimeError(f"{requested} is not available. Available: {available}")
 
+    print("\nAvailable downloads:")
+    for index, option in enumerate(options, 1):
+        print(f"  {index}. {option['quality']}  ({option['size']})")
+    while True:
+        choice = input("\nChoose a number or quality (e.g. 1080p): ").strip().lower()
+        if choice.isdigit() and 1 <= int(choice) <= len(options):
+            return options[int(choice) - 1]
+        if choice == "4k":
+            choice = "2160p"
+        for option in options:
+            if option["quality"] == choice:
+                return option
+        print("Invalid choice. Try one of the listed qualities.")
 
-def download_selected(session, page_url, quality, output_dir):
-    options = get_options(session, page_url)
-    wanted = quality.strip().lower()
-    if wanted.isdigit():
-        index = int(wanted) - 1
-        if index < 0 or index >= len(options):
-            raise ValueError("Invalid option number.")
-        selected = options[index]
+def filename_from_response(response: requests.Response, option: dict[str, str]) -> str:
+    cd = response.headers.get("Content-Disposition", "")
+    match = re.search(r"""filename\*?=(?:UTF-8''|")?([^";]+)""", cd, re.I)
+    if match:
+        name = unquote(match.group(1).strip().strip('"'))
     else:
-        selected = next((item for item in options if item["quality"] == wanted or item["label"].lower() == wanted), None)
-        if selected is None:
-            raise ValueError("That quality is no longer available. Run .r34dl with the video link again to refresh the list.")
+        name = option.get("filename") or Path(urlparse(option["url"]).path).name
+    name = Path(name).name
+    if not name.lower().endswith(".mp4"):
+        name += ".mp4"
+    return name or f"rule34video_{option['quality']}.mp4"
 
-    response = session.get(
-        selected["url"],
-        headers={"Referer": page_url, "Accept": "*/*"},
-        stream=True,
-        timeout=(35, 180),
-    )
-    response.raise_for_status()
-    content_type = response.headers.get("Content-Type", "").lower()
-    if "text/html" in content_type:
-        response.close()
-        raise RuntimeError("The selected download link returned a webpage instead of a video file. The site may require a browser session.")
-
-    disposition = response.headers.get("Content-Disposition", "")
-    filename_match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disposition, re.I)
-    filename = unquote(filename_match.group(1).strip().strip('"')) if filename_match else ""
-    if not filename:
-        filename = parse_qs(urlparse(selected["url"]).query).get("download_filename", [""])[0]
-    if not filename:
-        filename = Path(urlparse(selected["url"]).path).name or "rule34video.mp4"
-    filename = re.sub(r"[^A-Za-z0-9._ -]", "_", filename).strip(" .") or "rule34video.mp4"
-    if not filename.lower().endswith(".mp4"):
-        filename += ".mp4"
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / filename
-    total = 0
-    try:
-        with output_path.open("wb") as output:
+def download_option(session: requests.Session, page_url: str,
+                    option: dict[str, str], output_dir: Path) -> Path:
+    headers = dict(DOWNLOAD_HEADERS)
+    headers["Referer"] = page_url
+    with session.get(option["url"], headers=headers, stream=True,
+                     timeout=(30, 90), allow_redirects=True) as response:
+        response.raise_for_status()
+        content_type = response.headers.get("Content-Type", "").lower()
+        if "text/html" in content_type:
+            raise RuntimeError(
+                "The download URL returned an HTML page instead of an MP4. "
+                "The link may have expired; rerun the script to fetch a fresh one."
+            )
+        filename = filename_from_response(response, option)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        destination = output_dir / filename
+        total = int(response.headers.get("Content-Length", "0") or 0)
+        downloaded = 0
+        with destination.open("wb") as file:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
-                total += len(chunk)
-                if total > 500 * 1024 * 1024:
-                    raise RuntimeError("Video exceeds the 500 MB safety limit.")
-                output.write(chunk)
-    finally:
-        response.close()
+                file.write(chunk)
+                downloaded += len(chunk)
+                if total:
+                    percent = downloaded * 100 / total
+                    print(f"\rDownloaded {downloaded / 1048576:.1f} / "
+                          f"{total / 1048576:.1f} MB ({percent:.1f}%)",
+                          end="", flush=True)
+                else:
+                    print(f"\rDownloaded {downloaded / 1048576:.1f} MB",
+                          end="", flush=True)
+        print()
+    if destination.stat().st_size == 0:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("The server returned an empty file.")
+    return destination
 
-    if total == 0:
-        output_path.unlink(missing_ok=True)
-        raise RuntimeError("The server returned an empty video file.")
-    return {
-        "file": str(output_path),
-        "filename": filename,
-        "bytes": total,
-        "quality": selected["quality"],
-        "label": selected["label"],
-        "size": selected["size"],
-    }
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("url")
-    parser.add_argument("--list", action="store_true")
-    parser.add_argument("--quality")
-    parser.add_argument("-o", "--output", default=".")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Download videos from Rule34Video.")
+    parser.add_argument("url", help="Rule34Video video page URL")
+    parser.add_argument("--list", action="store_true", help="List available qualities and exit")
+    parser.add_argument("--quality", help="Quality to download, e.g. 1080p or 720p")
+    parser.add_argument("-o", "--output", default=".", help="Output folder (default: current folder)")
+    parser.add_argument("--cookies", help="Optional Netscape-format cookies.txt exported from your browser")
     args = parser.parse_args()
-    try:
-        url = validate_video_url(args.url)
-        with requests.Session() as session:
-            session.headers.update(HEADERS)
-            if args.list:
-                print(json.dumps({"options": get_options(session, url)}, ensure_ascii=False))
-            elif args.quality:
-                print(json.dumps(download_selected(session, url, args.quality, Path(args.output)), ensure_ascii=False))
-            else:
-                parser.error("Use --list or --quality.")
-    except Exception as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        return 1
-    return 0
 
+    try:
+        page_url = validate_video_url(args.url)
+        session = make_session(args.cookies)
+        options = find_options(session, page_url)
+        if not options:
+            raise RuntimeError(
+                "No download entries were found in the page HTML. "
+                "If the video works in your browser, retry with an exported cookies.txt "
+                "using --cookies cookies.txt."
+            )
+        if args.list:
+            for option in options:
+                print(f"{option['quality']:>6}  {option['size']:<16} {option['label']}")
+            return 0
+        selected = choose_option(options, args.quality)
+        print(f"\nDownloading {selected['quality']} ({selected['size']})...")
+        path = download_option(session, page_url, selected, Path(args.output))
+        print(f"Saved: {path.resolve()}")
+        return 0
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 if __name__ == "__main__":
     raise SystemExit(main())
