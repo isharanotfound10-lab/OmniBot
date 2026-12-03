@@ -1,7 +1,7 @@
 name: OmniBot CI
 on:
   push:
-    branches: [main, "feature/**", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime"]
+    branches: [main, "feature/**", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Missjv"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -24,6 +24,6 @@ jobs:
       - name: Syntax check
         run: npm run check
       - name: Python downloader syntax check
-        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py
+        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/missav_downloader.py
       - name: Unit tests
         run: npm test
