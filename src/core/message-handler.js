@@ -55,7 +55,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "xanimedl reply " + text.trim();
       } else if (owner && /^\d+$/.test(text.trim()) &&
-          /MissAV\s*[—-]\\s*choose a quality/i.test(quotedText)) {
+          /MissAV\s*[—-]\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "mjvdl reply " + text.trim();
       }
       if (!text.startsWith(activePrefix)) continue;
