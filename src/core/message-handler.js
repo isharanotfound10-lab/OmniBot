@@ -54,8 +54,8 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       } else if (owner && /^(?:480p|720p|1080p)$/i.test(text.trim()) &&
           /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "xanimedl reply " + text.trim();
-      } else if (owner && /^\\d+$/.test(text.trim()) &&
-          /MissAV\\s*[—-]\\s*choose a quality/i.test(quotedText)) {
+      } else if (owner && /^\d+$/.test(text.trim()) &&
+          /MissAV\s*[—-]\\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "mjvdl reply " + text.trim();
       }
       if (!text.startsWith(activePrefix)) continue;
