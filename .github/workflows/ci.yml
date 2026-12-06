@@ -25,5 +25,47 @@ jobs:
         run: npm run check
       - name: Python downloader syntax check
         run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/allporncomic_search.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py
+      - name: Test AllPornComic full search URL from GitHub Actions
+        run: |
+          python - <<'PY'
+          import urllib.request
+          from urllib.parse import urlencode
+          from html.parser import HTMLParser
+
+          params = {
+              "s": "stepsis",
+              "asp_active": "1",
+              "p_asid": "2",
+              "p_asp_data": "1",
+              "device": "1",
+              "filters_initial": "1",
+              "filters_changed": "0",
+              "qtranslate_lang": "0",
+              "current_page_id": "6571",
+          }
+          url = "https://allporncomic.com/?" + urlencode(params)
+          req = urllib.request.Request(url, headers={
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml",
+          })
+          try:
+              with urllib.request.urlopen(req, timeout=45) as response:
+                  status = response.status
+                  html = response.read().decode("utf-8", errors="replace")
+                  print(f"HTTP_STATUS={status}")
+          except Exception as exc:
+              print(f"REQUEST_ERROR={type(exc).__name__}: {exc}")
+              raise
+          print(f"HTML_BYTES={len(html.encode('utf-8'))}")
+          print(f"TITLE_PRESENT={'<title' in html.lower()}")
+          print(f"CLOUDFLARE_CHALLENGE={'Just a moment' in html or 'Performing security verification' in html or 'cf-turnstile' in html}")
+          print(f"RESULT_CARD_COUNT={html.count('mdr-sr-card')}")
+          print(f"KNOWN_RESULT_PRESENT={'The Story of How My Step-sister and I got Closer' in html}")
+          if "Just a moment" in html or "Performing security verification" in html or "cf-turnstile" in html:
+              raise SystemExit("Cloudflare challenge returned to GitHub Actions.")
+          if "mdr-sr-card" not in html:
+              raise SystemExit("Search response did not contain AllPornComic result cards.")
+          print("AllPornComic search URL is accessible from this GitHub Actions runner.")
+          PY
       - name: Unit tests
         run: npm test
