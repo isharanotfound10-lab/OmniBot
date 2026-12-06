@@ -37,16 +37,23 @@ function keyFor(chat, senderJid, sender) {
 }
 
 function menu(results, page) {
-  const lines = [
-    "🔎 Hitomi.la — search results (Page " + page + ")",
-    "",
-    ...results.map((item, index) => (index + 1) + ". " + item.title),
-    "",
-    "Reply with a gallery number to download it.",
-    "This selection expires in 20 minutes.",
-    (results.length + 1) + ". Next"
-  ];
-  return lines.join("\n");
+  const header = "🔎 Hitomi.la — search results (Page " + page + ")\n\n";
+  const footer = "\n\nReply with a gallery number to download it.\nThis selection expires in 20 minutes.";
+  const visible = [];
+  let caption = header;
+  for (const item of results) {
+    const line = (visible.length + 1) + ". " + item.title + "\n";
+    const nextLine = caption + line + footer + "\n" + (visible.length + 2) + ". Next";
+    if (nextLine.length > 1024) break;
+    visible.push(item);
+    caption += line;
+  }
+  const nextLine = footer + "\n" + (visible.length + 1) + ". Next";
+  caption += nextLine;
+  if (visible.length < results.length) {
+    caption = caption.slice(0, 990) + "\n…more results not shown";
+  }
+  return { caption, results: visible };
 }
 
 function noResultsMessage(data, prefix) {
@@ -89,19 +96,19 @@ export default {
         try {
           const data = await runSearch(current.query, nextPage, path.join(workDir, "hitomi-results.png"));
           if (!data.results?.length) return reply(noResultsMessage(data, "❌ No more Hitomi results were found."));
+          const listing = menu(data.results, nextPage);
           const image = await sock.sendMessage(chat, {
             image: { url: data.screenshot },
-            caption: "🖼️ Hitomi.la search results · Page " + nextPage
+            caption: listing.caption
           });
-          const prompt = await reply(menu(data.results, nextPage));
           await deleteMessage(sock, chat, current.promptKey);
           await deleteMessage(sock, chat, current.imageKey);
           pending.set(key, {
             ...current,
             page: nextPage,
-            results: data.results,
-            promptKey: prompt?.key,
-            imageKey: image?.key,
+            results: listing.results,
+            promptKey: image?.key,
+            imageKey: null,
             createdAt: Date.now()
           });
         } catch (error) {
@@ -146,18 +153,18 @@ export default {
         else await reply(message);
         return;
       }
+      const listing = menu(data.results, 1);
       const image = await sock.sendMessage(chat, {
         image: { url: data.screenshot },
-        caption: "🖼️ Hitomi.la search results · Page 1"
+        caption: listing.caption
       });
-      const prompt = await reply(menu(data.results, 1));
       await deleteMessage(sock, chat, status?.key);
       pending.set(key, {
         query: input,
         page: 1,
-        results: data.results,
-        promptKey: prompt?.key,
-        imageKey: image?.key,
+        results: listing.results,
+        promptKey: image?.key,
+        imageKey: null,
         createdAt: Date.now()
       });
     } catch (error) {
