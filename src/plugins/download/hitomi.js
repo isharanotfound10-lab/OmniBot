@@ -49,6 +49,14 @@ function menu(results, page) {
   return lines.join("\n");
 }
 
+function noResultsMessage(data, prefix) {
+  const diagnostic = data?.diagnostic;
+  if (!diagnostic) return prefix;
+  const detail = [diagnostic.title, diagnostic.final_url, diagnostic.body]
+    .filter(Boolean).join("\n").slice(0, 450);
+  return prefix + (detail ? "\n\nPage diagnostic:\n" + detail : "");
+}
+
 async function deleteMessage(sock, chat, key) {
   if (!key) return;
   try { await sock.sendMessage(chat, { delete: key }); } catch {}
@@ -80,7 +88,7 @@ export default {
         const workDir = await mkdtemp(path.join(config.tempDir, "hitomi-search-"));
         try {
           const data = await runSearch(current.query, nextPage, path.join(workDir, "hitomi-results.png"));
-          if (!data.results?.length) return reply("❌ No more Hitomi results were found.");
+          if (!data.results?.length) return reply(noResultsMessage(data, "❌ No more Hitomi results were found."));
           const image = await sock.sendMessage(chat, {
             image: { url: data.screenshot },
             caption: "🖼️ Hitomi.la search results · Page " + nextPage
@@ -96,7 +104,6 @@ export default {
             imageKey: image?.key,
             createdAt: Date.now()
           });
-          // Keep the screenshot file alive until WhatsApp has finished reading it.
         } catch (error) {
           await reply("❌ Could not load the next Hitomi page.\n" +
             String(error.message || "Unknown error").slice(0, 600));
@@ -134,8 +141,9 @@ export default {
       const status = await reply("🔎 Searching Hitomi.la for: " + input);
       const data = await runSearch(input, 1, path.join(workDir, "hitomi-results.png"));
       if (!data.results?.length) {
-        if (status?.key) await sock.sendMessage(chat, { text: "❌ No matching Hitomi galleries found.", edit: status.key });
-        else await reply("❌ No matching Hitomi galleries found.");
+        const message = noResultsMessage(data, "❌ No matching Hitomi galleries found.");
+        if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
+        else await reply(message);
         return;
       }
       const image = await sock.sendMessage(chat, {
