@@ -31,9 +31,12 @@ def main():
     session = requests.Session()
     session.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
     grouped = {}
-    for page in range(1, 6):
+    # Search at most three pages. Stop as soon as the site has no results.
+    for page in range(1, 4):
         url = BASE + f"/page/{page}/?s=" + quote(query)
         response = session.get(url, timeout=(20, 35))
+        if response.status_code == 404:
+            break
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
         items = soup.select("ul.listing-videos.listing-tube li")
