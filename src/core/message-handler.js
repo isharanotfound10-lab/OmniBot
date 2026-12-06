@@ -45,7 +45,10 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
 
       // Interpret downloader selections only when they reply to the matching bot menu.
       const quotedText = getQuotedText(msg);
-      if (owner && /^\d+$/.test(text.trim()) &&
+      if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
+          /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
+        text = activePrefix + "hitomi reply " + text.trim();
+      } else if (owner && /^\d+$/.test(text.trim()) &&
           /XAnime\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "xanime reply " + text.trim();
       } else if (owner && /^[1-4]$/.test(text.trim()) &&
