@@ -111,6 +111,25 @@ def main():
             if root.count() == 0:
                 root = page.locator("#galleries, main, #content").first
             if root.count() and root.is_visible():
+                # Hitomi lazy-loads gallery thumbnails as they enter the viewport.
+                # Visit each image before capturing the whole results container.
+                page.evaluate("""async (selector) => {
+                  const root = document.querySelector(selector);
+                  if (!root) return;
+                  const images = [...root.querySelectorAll('img')];
+                  for (const img of images) {
+                    img.loading = 'eager';
+                    img.scrollIntoView({block: 'center', inline: 'nearest'});
+                    await Promise.race([
+                      img.decode().catch(() => {}),
+                      new Promise(resolve => setTimeout(resolve, 3500))
+                    ]);
+                  }
+                  window.scrollTo(0, 0);
+                  await new Promise(resolve => setTimeout(resolve, 900));
+                }""", ".gallery-content" if page.locator(".gallery-content").count() else "#galleries, main, #content")
+                # Wait briefly for any remaining image requests before screenshot.
+                page.wait_for_timeout(1200)
                 root.screenshot(path=str(screenshot), animations="disabled")
             else:
                 page.screenshot(path=str(screenshot), full_page=True)
