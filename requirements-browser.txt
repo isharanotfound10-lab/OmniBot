@@ -1,0 +1,2 @@
+# Keep this version in sync with build-playwright-bundle.yml.
+playwright==1.56.0
