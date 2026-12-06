@@ -61,7 +61,7 @@ def main():
             image = item.select_one("img")
             if image and not group["thumbnail"]:
                 group["thumbnail"] = image.get("data-src") or image.get("src") or ""
-    results = sorted(grouped.values(), key=lambda x: x["title"].casefold())
+    results = list(grouped.values())  # Preserve the site search relevance order.
     print(json.dumps({"query": query, "count": len(results), "results": results[:30]}, ensure_ascii=False))
 
 if __name__ == "__main__":
