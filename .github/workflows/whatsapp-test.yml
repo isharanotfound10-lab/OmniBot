@@ -37,6 +37,31 @@ jobs:
       - name: Install dependencies
         run: |
           npm install --no-audit --no-fund
-          python -m pip install -r requirements-download.txt
+          python -m pip install -r requirements-download.txt -r requirements-browser.txt
+      - name: Restore bundled Chromium
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/ms-playwright" /tmp/playwright-bundle
+          if gh release download playwright-chromium-v1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "playwright-chromium-linux-x64.zip" \
+            --dir /tmp/playwright-bundle; then
+            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d "$HOME/.cache/ms-playwright"
+            echo "Restored the pinned Chromium browser from the GitHub Release."
+          else
+            echo "::warning::The Chromium release bundle is not available; installing Chromium from Playwright for this run."
+            python -m playwright install chromium --only-shell
+          fi
+
+          # Most runner images already contain these libraries. Install them only
+          # if the restored browser cannot launch, avoiding needless apt work.
+          if ! python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()' ; then
+            echo "::warning::Chromium needs system libraries; installing Playwright's Linux dependencies."
+            python -m playwright install-deps chromium
+            python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
+          fi
       - name: Start OmniBot
         run: npm start
