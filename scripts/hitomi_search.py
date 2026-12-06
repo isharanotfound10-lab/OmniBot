@@ -121,8 +121,12 @@ def main():
                     img.loading = 'eager';
                     img.scrollIntoView({block: 'center', inline: 'nearest'});
                     await Promise.race([
-                      img.decode().catch(() => {}),
-                      new Promise(resolve => setTimeout(resolve, 3500))
+                      new Promise(resolve => {
+                        if (img.complete && img.naturalWidth > 0) return resolve();
+                        img.addEventListener('load', resolve, {once: true});
+                        img.addEventListener('error', resolve, {once: true});
+                      }),
+                      new Promise(resolve => setTimeout(resolve, 4000))
                     ]);
                   }
                   window.scrollTo(0, 0);
