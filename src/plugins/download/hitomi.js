@@ -116,11 +116,13 @@ export default {
         active.add(key);
         const workDir = await mkdtemp(path.join(config.tempDir, "hitomi-search-"));
         try {
-          const data = await runSearch(current.query, nextPage, path.join(workDir, "hitomi-results.png"));
+          const screenshotPath = path.join(workDir, "hitomi-results.png");
+          const data = await runSearch(current.query, nextPage, screenshotPath);
           if (!data.results?.length) return reply(noResultsMessage(data, "❌ No more Hitomi results were found."));
           const listing = menu(data.results, nextPage, 0);
+          const screenshot = await readFile(data.screenshot || screenshotPath);
           const image = await sock.sendMessage(chat, {
-            image: { url: data.screenshot },
+            image: screenshot,
             caption: listing.caption
           });
           await deleteMessage(sock, chat, current.promptKey);
@@ -128,7 +130,10 @@ export default {
           pending.set(key, {
             ...current,
             page: nextPage,
-            results: listing.results,
+            results: data.results,
+            chunks: listing.chunks,
+            chunkIndex: 0,
+            screenshot,
             promptKey: image?.key,
             imageKey: null,
             createdAt: Date.now()
@@ -149,7 +154,8 @@ export default {
         return reply("❌ Choose a gallery from 1 to " + current.results.length + ", or " +
           (current.results.length + 1) + " for Next.");
       }
-      if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);\n      const selected = current.results[index];
+      if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
+      const selected = current.results[index];
       const downloader = plugins?.find(plugin => plugin.name === "hldl");
       if (!downloader) return reply("❌ The existing Hitomi downloader plugin is not loaded.");
       return downloader.execute({ ...context, args: [selected.url], command: "hldl" });
@@ -168,7 +174,8 @@ export default {
     const workDir = await mkdtemp(path.join(config.tempDir, "hitomi-search-"));
     try {
       const status = await reply("🔎 Searching Hitomi.la for: " + input);
-      const data = await runSearch(input, 1, path.join(workDir, "hitomi-results.png"));
+      const screenshotPath = path.join(workDir, "hitomi-results.png");
+      const data = await runSearch(input, 1, screenshotPath);
       if (!data.results?.length) {
         const message = noResultsMessage(data, "❌ No matching Hitomi galleries found.");
         if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
@@ -176,15 +183,19 @@ export default {
         return;
       }
       const listing = menu(data.results, 1, 0);
+      const screenshot = await readFile(data.screenshot || screenshotPath);
       const image = await sock.sendMessage(chat, {
-        image: { url: data.screenshot },
+        image: screenshot,
         caption: listing.caption
       });
       await deleteMessage(sock, chat, status?.key);
       pending.set(key, {
         query: input,
         page: 1,
-        results: listing.results,
+        results: data.results,
+        chunks: listing.chunks,
+        chunkIndex: 0,
+        screenshot,
         promptKey: image?.key,
         imageKey: null,
         createdAt: Date.now()
