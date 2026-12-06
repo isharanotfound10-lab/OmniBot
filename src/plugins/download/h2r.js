@@ -26,9 +26,9 @@ function runSearch(query, page, screenshotPath) {
 }
 
 function extractUrl(input) {
-  const cleaned = input.replace(/\\\\/g, "");
-  const markdown = cleaned.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = cleaned.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const cleaned = input.replace(/\\/g, "");
+  const markdown = cleaned.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = cleaned.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -37,14 +37,14 @@ function keyFor(chat, senderJid, sender) {
 }
 
 function menu(results, page, chunkIndex = 0) {
-  const header = "🔎 Hentai2Read — search results (Page " + page + ")\\n\\n";
-  const footer = "\\n\\nReply with a comic number to download it.\\nThis selection expires in 20 minutes.";
+  const header = "🔎 Hentai2Read — search results (Page " + page + ")\n\n";
+  const footer = "\n\nReply with a comic number to download it.\nThis selection expires in 20 minutes.";
   const chunks = [];
   let chunk = [];
   let caption = header;
   for (const item of results) {
-    const line = (chunk.length + 1) + ". " + item.title + "\\n";
-    if (chunk.length && (caption + line + footer + "\\n999. More results").length > 900) {
+    const line = (chunk.length + 1) + ". " + item.title + "\n";
+    if (chunk.length && (caption + line + footer + "\n999. More results").length > 900) {
       chunks.push(chunk);
       chunk = [];
       caption = header;
@@ -58,14 +58,14 @@ function menu(results, page, chunkIndex = 0) {
   const lines = current.map((item, i) => (offset + i + 1) + ". " + item.title);
   const nextNumber = offset + current.length + 1;
   const action = chunkIndex < chunks.length - 1 ? "More results" : "Next page";
-  return { caption: (header + lines.join("\\n") + footer + "\\n" + nextNumber + ". " + action).slice(0, 1024), chunks };
+  return { caption: (header + lines.join("\n") + footer + "\n" + nextNumber + ". " + action).slice(0, 1024), chunks };
 }
 
 function noResultsMessage(data, prefix) {
   const diagnostic = data?.diagnostic;
   if (!diagnostic) return prefix;
-  const detail = [diagnostic.title, diagnostic.final_url, diagnostic.body].filter(Boolean).join("\\n").slice(0, 450);
-  return prefix + (detail ? "\\n\\nPage diagnostic:\\n" + detail : "");
+  const detail = [diagnostic.title, diagnostic.final_url, diagnostic.body].filter(Boolean).join("\n").slice(0, 450);
+  return prefix + (detail ? "\n\nPage diagnostic:\n" + detail : "");
 }
 
 async function deleteMessage(sock, chat, key) {
@@ -128,7 +128,7 @@ export default {
             chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now()
           });
         } catch (error) {
-          await reply("❌ Could not load the next Hentai2Read page.\\n" + String(error.message || "Unknown error").slice(0, 600));
+          await reply("❌ Could not load the next Hentai2Read page.\n" + String(error.message || "Unknown error").slice(0, 600));
         } finally {
           await rm(workDir, { recursive: true, force: true });
           active.delete(key);
@@ -136,7 +136,7 @@ export default {
         return;
       }
 
-      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a comic number or choose Next.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a comic number or choose Next.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.results.length) {
         return reply("❌ Choose a comic from 1 to " + current.results.length + ", or " + (current.results.length + 1) + " for Next.");
@@ -178,7 +178,7 @@ export default {
         chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now()
       });
     } catch (error) {
-      await reply("❌ Hentai2Read search failed.\\n" + String(error.message || "Unknown error").slice(0, 650));
+      await reply("❌ Hentai2Read search failed.\n" + String(error.message || "Unknown error").slice(0, 650));
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(key);
