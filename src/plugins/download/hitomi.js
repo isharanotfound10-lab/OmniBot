@@ -50,9 +50,6 @@ function menu(results, page) {
   }
   const nextLine = footer + "\n" + (visible.length + 1) + ". Next";
   caption += nextLine;
-  if (visible.length < results.length) {
-    caption = caption.slice(0, 990) + "\n…more results not shown";
-  }
   return { caption, results: visible };
 }
 
