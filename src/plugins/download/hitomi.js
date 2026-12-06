@@ -43,8 +43,8 @@ function menu(results, page) {
     ...results.map((item, index) => (index + 1) + ". " + item.title),
     "",
     "Reply with a gallery number to download it.",
-    (results.length + 1) + ". Next",
-    "This selection expires in 20 minutes."
+    "This selection expires in 20 minutes.",
+    (results.length + 1) + ". Next"
   ];
   return lines.join("\n");
 }
