@@ -64,10 +64,7 @@ export default {
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.results.length) return reply("❌ Choose a series from 1 to " + current.results.length + ".");
       const selected = current.results[index];
-      pending.delete(key);
-      if (current.promptKey) {
-        try { await sock.sendMessage(chat, { delete: current.promptKey }); } catch {}
-      }
+      // Keep the search menu and its result list active so another result can be selected.
       const downloader = plugins?.find(plugin => plugin.name === "xanimedl");
       if (!downloader) return reply("❌ The XAnime downloader plugin is not loaded.");
       return downloader.execute({ ...context, args: [selected.url], command: "xanimedl" });
