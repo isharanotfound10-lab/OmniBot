@@ -48,6 +48,9 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
           /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "hitomi reply " + text.trim();
+      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
+          /AllPornComic\s*[—-]\s*search results/i.test(quotedText)) {
+        text = activePrefix + "apc reply " + text.trim();
       } else if (owner && /^\d+$/.test(text.trim()) &&
           /XAnime\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "xanime reply " + text.trim();
