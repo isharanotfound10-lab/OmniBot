@@ -14,7 +14,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 
 def clean(value):
-    return re.sub(r"\\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
 def main():
@@ -55,13 +55,13 @@ def main():
           const seen = new Set();
           return els.map(a => {
             const href = new URL(a.getAttribute('href'), location.href).href;
-            const id = (href.match(/(\\d+)\\.html(?:$|[?#])/) || [])[1];
+            const id = (href.match(/(\d+)\.html(?:$|[?#])/) || [])[1];
             if (!id || seen.has(id)) return null;
             seen.add(id);
             const card = a.closest('.gallery, .gallery-content, .gallery-card, article, li') || a.parentElement;
             const image = card?.querySelector('img');
             const title = (a.getAttribute('title') || a.innerText || image?.getAttribute('alt') || image?.getAttribute('title') || card?.innerText || '').trim();
-            return {id, url: href, title: title.replace(/\\s+/g, ' ')};
+            return {id, url: href, title: title.replace(/\s+/g, ' ')};
           }).filter(x => x && x.title);
         }""")
 
