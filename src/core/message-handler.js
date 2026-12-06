@@ -51,6 +51,9 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       } else if (owner && /^[1-4]$/.test(text.trim()) &&
           /Rule34Video\s*[—-]\s*choose a quality/i.test(quotedText)) {
         text = activePrefix + "r34dl " + text.trim();
+      } else if (owner && /^\d+$/.test(text.trim()) &&
+          /XAnime\\s*[—-]\\s*choose a quality/i.test(quotedText)) {
+        text = activePrefix + "xanimedl reply " + text.trim();
       } else if (owner && /^(?:all|all episodes|all eps|\d+(?:[\s,]+\d+)*)$/i.test(text.trim()) &&
           /XAnime\s*[—-]\s*choose an episode/i.test(quotedText)) {
         text = activePrefix + "xanimedl reply " + text.trim();
