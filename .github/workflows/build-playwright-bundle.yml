@@ -1,0 +1,55 @@
+name: Build Playwright Chromium Bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Package Linux Playwright and Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download pinned Playwright wheels
+        run: |
+          python -m pip download --disable-pip-version-check -r requirements-browser.txt --dest wheels
+          python -m pip install --disable-pip-version-check -r requirements-browser.txt
+      - name: Install browser and Linux dependencies
+        run: |
+          python -m playwright install-deps chromium
+          python -m playwright install chromium --only-shell
+      - name: Verify headless Chromium
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              browser = playwright.chromium.launch()
+              page = browser.new_page()
+              page.set_content("<main>OmniBot Chromium bundle check</main>")
+              assert page.locator("main").inner_text() == "OmniBot Chromium bundle check"
+              print("Chromium launch and page-render check passed.")
+              browser.close()
+          PY
+      - name: Create browser and wheel ZIP
+        run: |
+          cd "$HOME/.cache"
+          zip -qr "$GITHUB_WORKSPACE/playwright-chromium-linux-x64.zip" ms-playwright
+          cd "$GITHUB_WORKSPACE"
+          zip -qr playwright-chromium-linux-x64.zip wheels
+          ls -lh playwright-chromium-linux-x64.zip
+      - name: Publish or update persistent GitHub Release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: playwright-chromium-v1
+          name: OmniBot Playwright Chromium v1
+          target_commitish: main
+          prerelease: true
+          make_latest: false
+          files: playwright-chromium-linux-x64.zip
+          overwrite_files: true
