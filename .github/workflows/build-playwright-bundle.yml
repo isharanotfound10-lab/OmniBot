@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Package Linux Chromium for GitHub Actions
+    name: Package Linux Playwright and Chromium
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -16,9 +16,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pinned Playwright and browser dependencies
+      - name: Download pinned Playwright wheels
         run: |
+          python -m pip download --disable-pip-version-check -r requirements-browser.txt --dest wheels
           python -m pip install --disable-pip-version-check -r requirements-browser.txt
+      - name: Install browser and Linux dependencies
+        run: |
           python -m playwright install-deps chromium
           python -m playwright install chromium --only-shell
       - name: Verify headless Chromium
@@ -33,11 +36,12 @@ jobs:
               print("Chromium launch and page-render check passed.")
               browser.close()
           PY
-      - name: Create browser ZIP
+      - name: Create browser and wheel ZIP
         run: |
           cd "$HOME/.cache"
           zip -qr "$GITHUB_WORKSPACE/playwright-chromium-linux-x64.zip" ms-playwright
           cd "$GITHUB_WORKSPACE"
+          zip -qr playwright-chromium-linux-x64.zip wheels
           ls -lh playwright-chromium-linux-x64.zip
       - name: Publish or update persistent GitHub Release asset
         uses: softprops/action-gh-release@v2
