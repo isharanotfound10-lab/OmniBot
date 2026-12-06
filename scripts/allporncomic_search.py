@@ -45,68 +45,15 @@ def main():
             page = browser.new_page(viewport={"width": 1440, "height": 1200},
                                     device_scale_factor=1, user_agent=UA)
             if search_url:
-                page.goto(make_page_url(search_url, args.page), wait_until="domcontentloaded", timeout=60000)
+                target_url = make_page_url(search_url, args.page) if args.page > 1 else search_url
             else:
-                page.goto(BASE, wait_until="domcontentloaded", timeout=60000)
-
-                # The theme may render more than one search widget, and its
-                # visible input is not guaranteed to keep the .orig class.
-                search_input_selectors = [
-                    "form[role='search'] input.orig:not([disabled])",
-                    "form[role='search'] input[name='phrase']:not([disabled])",
-                    "input.orig:not([disabled])",
-                    "input[name='phrase']:not([disabled])",
-                    "input[type='search']:not([disabled])",
-                ]
-                search_input = None
-                deadline = __import__("time").monotonic() + 45
-                while __import__("time").monotonic() < deadline and search_input is None:
-                    for selector in search_input_selectors:
-                        candidate = page.locator(selector)
-                        for index in range(min(candidate.count(), 8)):
-                            item = candidate.nth(index)
-                            try:
-                                if item.is_visible() and item.is_enabled():
-                                    search_input = item
-                                    break
-                            except Exception:
-                                continue
-                        if search_input is not None:
-                            break
-                    if search_input is None:
-                        page.wait_for_timeout(500)
-
-                if search_input is None:
-                    # Preserve evidence from the actual page instead of only
-                    # returning a generic locator timeout.
-                    page.screenshot(path=str(screenshot), full_page=True)
-                    details = page.evaluate("""() => ({
-                      title: document.title,
-                      url: location.href,
-                      readyState: document.readyState,
-                      inputs: [...document.querySelectorAll('input')].slice(0, 30).map(x => ({
-                        type:x.type, name:x.name, className:String(x.className),
-                        placeholder:x.placeholder, disabled:x.disabled,
-                        visible:!!(x.getClientRects().length)
-                      })),
-                      body:(document.body?.innerText || '').slice(0, 900)
-                    })""")
-                    raise RuntimeError("Could not find a visible AllPornComic search input. Page details: " +
-                                       json.dumps(details, ensure_ascii=False))
-
-                search_input.fill(query)
-                search_form = search_input.locator("xpath=ancestor::form[1]")
-                magnifier = search_form.locator("button.promagnifier")
-                if not magnifier.count():
-                    magnifier = page.locator("button.promagnifier:visible")
-                if magnifier.count():
-                    magnifier.first.click()
-                else:
-                    submit = search_form.locator("button[type='submit'], input[type='submit']")
-                    if submit.count():
-                        submit.first.click()
-                    else:
-                        search_input.press("Enter")
+                # AllPornComic accepts direct WordPress search URLs. Avoid its
+                # homepage search widget, which may be hidden behind Cloudflare.
+                params = {"s": query, "post_type": "wp-manga"}
+                base_search_url = BASE + "?" + urlencode(params)
+                target_url = make_page_url(base_search_url, args.page) if args.page > 1 else base_search_url
+                search_url = base_search_url
+            page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
             try:
                 page.wait_for_selector(".mdr-sr-grid", state="attached", timeout=35000)
             except PlaywrightTimeoutError:
