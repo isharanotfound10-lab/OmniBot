@@ -11,7 +11,6 @@ from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeo
 
 BASE = "https://hitomi.la"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-GALLERY_PATH = re.compile(r"/(?:galleries|reader|manga|doujinshi|cg|gamecg|anime|imageset)/[^/]*\d+\.html(?:$|[?#])", re.I)
 
 
 def clean(value):
@@ -37,97 +36,99 @@ def main():
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(
-            viewport={"width": 1440, "height": 1100},
-            device_scale_factor=1,
-            user_agent=UA,
-        )
-        page.goto(url, wait_until="domcontentloaded", timeout=60000)
-
-        # Hitomi builds its search cards client-side inside .gallery-content.
         try:
-            page.wait_for_selector(".gallery-content", timeout=25000)
-        except PlaywrightTimeoutError:
-            pass
-        try:
-            page.wait_for_function(
-                "() => document.querySelectorAll('.gallery-content h1 a[href], .gallery-content a[href]').length > 0",
-                timeout=20000,
+            page = browser.new_page(
+                viewport={"width": 1440, "height": 1100},
+                device_scale_factor=1,
+                user_agent=UA,
             )
-        except PlaywrightTimeoutError:
-            pass
-        page.wait_for_timeout(1000)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
 
-        data = page.evaluate("""() => {
-          const root = document.querySelector('.gallery-content') ||
-                       document.querySelector('#galleries') ||
-                       document.querySelector('main') ||
-                       document.querySelector('#content');
-          if (!root) return {results: [], containerFound: false};
+            # Hitomi builds its search cards client-side inside .gallery-content.
+            try:
+                page.wait_for_selector(".gallery-content", timeout=25000)
+            except PlaywrightTimeoutError:
+                pass
+            try:
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.gallery-content h1 a[href], .gallery-content a[href]').length > 0",
+                    timeout=20000,
+                )
+            except PlaywrightTimeoutError:
+                pass
+            page.wait_for_timeout(1000)
 
-          const clean = value => (value || '').replace(/\\s+/g, ' ').trim();
-          const seen = new Set();
-          const results = [];
+            data = page.evaluate("""() => {
+              const root = document.querySelector('.gallery-content') ||
+                           document.querySelector('#galleries') ||
+                           document.querySelector('main') ||
+                           document.querySelector('#content');
+              if (!root) return {results: [], containerFound: false};
 
-          // The actual Hitomi result layout is a .gallery-content list of cards;
-          // each card's h1 contains the title link.
-          const cards = [...root.children].length ? [...root.children] :
-            [...root.querySelectorAll('.gallery, .gallery-card, article')];
+              const clean = value => (value || '').replace(/\\s+/g, ' ').trim();
+              const seen = new Set();
+              const results = [];
+              const cards = [...root.children].length ? [...root.children] :
+                [...root.querySelectorAll('.gallery, .gallery-card, article')];
 
-          for (const card of cards) {
-            const titleLink = card.querySelector('h1 a[href], h2 a[href], a[href]');
-            if (!titleLink) continue;
-            const href = new URL(titleLink.getAttribute('href'), location.href);
-            if (!/(?:galleries|reader|manga|doujinshi|cg|gamecg|anime|imageset)/i.test(href.pathname) ||
-                !/\\d+\\.html$/i.test(href.pathname)) continue;
-            const idMatch = href.pathname.match(/(\\d+)\\.html$/);
-            if (!idMatch || seen.has(idMatch[1])) continue;
-            const heading = card.querySelector('h1, h2');
-            const image = card.querySelector('img');
-            const title = clean(heading?.innerText || titleLink.innerText ||
-              titleLink.getAttribute('title') || image?.alt || image?.title);
-            if (!title) continue;
-            seen.add(idMatch[1]);
-            results.push({id: idMatch[1], url: href.href, title});
-          }
+              for (const card of cards) {
+                const titleLink = card.querySelector('h1 a[href], h2 a[href], a[href]');
+                if (!titleLink) continue;
+                const href = new URL(titleLink.getAttribute('href'), location.href);
+                if (!/(?:galleries|reader|manga|doujinshi|cg|gamecg|anime|imageset)/i.test(href.pathname) ||
+                    !/\\d+\\.html$/i.test(href.pathname)) continue;
+                const idMatch = href.pathname.match(/(\\d+)\\.html$/);
+                if (!idMatch || seen.has(idMatch[1])) continue;
+                const heading = card.querySelector('h1, h2');
+                const image = card.querySelector('img');
+                const title = clean(heading?.innerText || titleLink.innerText ||
+                  titleLink.getAttribute('title') || image?.alt || image?.title);
+                if (!title) continue;
+                seen.add(idMatch[1]);
+                results.push({id: idMatch[1], url: href.href, title});
+              }
 
-          // Fallback for markup changes where cards aren't direct children.
-          if (!results.length) {
-            for (const a of root.querySelectorAll('a[href]')) {
-              const href = new URL(a.getAttribute('href'), location.href);
-              if (!/(?:galleries|reader|manga|doujinshi|cg|gamecg|anime|imageset)/i.test(href.pathname) ||
-                  !/\\d+\\.html$/i.test(href.pathname)) continue;
-              const idMatch = href.pathname.match(/(\\d+)\\.html$/);
-              if (!idMatch || seen.has(idMatch[1])) continue;
-              const card = a.closest('.gallery, .gallery-card, article, li, div') || a.parentElement;
-              const heading = card?.querySelector('h1, h2');
-              const image = card?.querySelector('img');
-              const title = clean(heading?.innerText || a.innerText || a.title || image?.alt || image?.title);
-              if (!title) continue;
-              seen.add(idMatch[1]);
-              results.push({id: idMatch[1], url: href.href, title});
-            }
-          }
-          return {results, containerFound: true};
-        }""")
+              if (!results.length) {
+                for (const a of root.querySelectorAll('a[href]')) {
+                  const href = new URL(a.getAttribute('href'), location.href);
+                  if (!/(?:galleries|reader|manga|doujinshi|cg|gamecg|anime|imageset)/i.test(href.pathname) ||
+                      !/\\d+\\.html$/i.test(href.pathname)) continue;
+                  const idMatch = href.pathname.match(/(\\d+)\\.html$/);
+                  if (!idMatch || seen.has(idMatch[1])) continue;
+                  const card = a.closest('.gallery, .gallery-card, article, li, div') || a.parentElement;
+                  const heading = card?.querySelector('h1, h2');
+                  const image = card?.querySelector('img');
+                  const title = clean(heading?.innerText || a.innerText || a.title || image?.alt || image?.title);
+                  if (!title) continue;
+                  seen.add(idMatch[1]);
+                  results.push({id: idMatch[1], url: href.href, title});
+                }
+              }
+              return {results, containerFound: true};
+            }""")
 
-        root = page.locator(".gallery-content").first
-        if root.count() == 0:
-            root = page.locator("#galleries, main, #content").first
-        if root.count() and root.is_visible():
-            root.screenshot(path=str(screenshot), animations="disabled")
-        else:
-            page.screenshot(path=str(screenshot), full_page=True)
+            root = page.locator(".gallery-content").first
+            if root.count() == 0:
+                root = page.locator("#galleries, main, #content").first
+            if root.count() and root.is_visible():
+                root.screenshot(path=str(screenshot), animations="disabled")
+            else:
+                page.screenshot(path=str(screenshot), full_page=True)
 
-        diagnostic = None
-        if not data["results"]:
-            diagnostic = {
-                "title": await page.title(),
-                "final_url": page.url,
-                "body": clean((await page.locator("body").inner_text())[:700]),
-                "container_found": data["containerFound"],
-            }
-        browser.close()
+            diagnostic = None
+            if not data["results"]:
+                try:
+                    body_text = page.locator("body").inner_text(timeout=5000)
+                except Exception:
+                    body_text = ""
+                diagnostic = {
+                    "title": page.title(),
+                    "final_url": page.url,
+                    "body": clean(body_text[:700]),
+                    "container_found": data["containerFound"],
+                }
+        finally:
+            browser.close()
 
     print(json.dumps({
         "query": query,
