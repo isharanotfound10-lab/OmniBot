@@ -15,7 +15,7 @@ function getText(message) {
 
 function getQuotedText(message) {
   const quoted = message?.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-  return quoted?.conversation || quoted?.extendedTextMessage?.text || "";
+  return quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.videoMessage?.caption || quoted?.documentMessage?.caption || "";
 }
 
 function matchesOwnerNumber(jid, ownerNumber) {
