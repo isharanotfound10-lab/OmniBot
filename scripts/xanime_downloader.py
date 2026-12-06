@@ -281,12 +281,14 @@ def download_episode(url: str, quality: str, output_dir: Path) -> Path:
     # Build a safe, deterministic filename from the episode page title/URL.
     page_title = clean_text(soup.title.get_text(" ", strip=True)) if soup.title else ""
     base_name = page_title or Path(urlparse(final_url).path.rstrip("/")).name or "xanime-episode"
-    base_name = re.sub(r"\\s*[-|–—]\\s*XAnimePorn.*$", "", base_name, flags=re.I)
-    base_name = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "_", base_name)
-    base_name = re.sub(r"\\s+", " ", base_name).strip(" ._")[:120] or "xanime-episode"
+    base_name = re.sub(r"\s*[-|–—]\s*XAnimePorn.*$", "", base_name, flags=re.I)
+    base_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base_name)
+    base_name = re.sub(r"\s+", " ", base_name).strip(" ._")[:120] or "xanime-episode"
     destination = output_dir / f"{base_name}_{quality}.mp4"
-    if destination.exists():
-        destination = output_dir / f"{destination.stem}_{quality}{destination.suffix}"
+    suffix = 2
+    while destination.exists():
+        destination = output_dir / f"{base_name}_{quality}_{suffix}.mp4"
+        suffix += 1
     temp = destination.with_suffix(destination.suffix + ".part")
 
     # Resolve redirects and inspect the response before attempting parallel ranges.
