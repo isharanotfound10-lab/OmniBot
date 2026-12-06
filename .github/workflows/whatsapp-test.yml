@@ -34,11 +34,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Install bot dependencies
         run: |
           npm install --no-audit --no-fund
-          python -m pip install -r requirements-download.txt -r requirements-browser.txt
-      - name: Restore bundled Chromium
+          python -m pip install -r requirements-download.txt
+      - name: Restore bundled Playwright and Chromium
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -49,15 +49,18 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "playwright-chromium-linux-x64.zip" \
             --dir /tmp/playwright-bundle; then
-            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d "$HOME/.cache/ms-playwright"
-            echo "Restored the pinned Chromium browser from the GitHub Release."
+            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
+            python -m pip install --no-index --find-links=/tmp/playwright-bundle/wheels -r requirements-browser.txt
+            cp -a /tmp/playwright-bundle/ms-playwright/. "$HOME/.cache/ms-playwright/"
+            echo "Restored the pinned Playwright package and Chromium browser from GitHub Release."
           else
-            echo "::warning::The Chromium release bundle is not available; installing Chromium from Playwright for this run."
+            echo "::warning::The browser bundle is not available; installing Playwright and Chromium normally for this run."
+            python -m pip install -r requirements-browser.txt
             python -m playwright install chromium --only-shell
           fi
 
-          # Most runner images already contain these libraries. Install them only
-          # if the restored browser cannot launch, avoiding needless apt work.
+          # Install Linux libraries only if the browser cannot launch with the
+          # libraries already present on the hosted runner.
           if ! python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()' ; then
             echo "::warning::Chromium needs system libraries; installing Playwright's Linux dependencies."
             python -m playwright install-deps chromium
