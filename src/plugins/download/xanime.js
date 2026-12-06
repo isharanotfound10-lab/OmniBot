@@ -21,9 +21,9 @@ function runSearch(query) {
 }
 
 function extractUrl(input) {
-  const cleaned = input.replace(/\\\\/g, "");
-  const markdown = cleaned.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = cleaned.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const cleaned = input.replace(/\\/g, "");
+  const markdown = cleaned.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = cleaned.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -35,7 +35,7 @@ function menu(results) {
     "",
     "Reply with a series number.",
     "This selection expires in 20 minutes."
-  ].join("\\n");
+  ].join("\n");
 }
 
 function keyFor(chat, senderJid, sender) {
@@ -60,7 +60,7 @@ export default {
         return reply("⌛ That XAnime search selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
-      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with the number of a series.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with the number of a series.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.results.length) return reply("❌ Choose a series from 1 to " + current.results.length + ".");
       const selected = current.results[index];
@@ -94,7 +94,7 @@ export default {
       }
       pending.set(key, { results: data.results, promptKey: prompt?.key, createdAt: Date.now() });
     } catch (error) {
-      const message = "❌ XAnime search failed.\\n" + String(error.message || "Unknown error").slice(0, 600);
+      const message = "❌ XAnime search failed.\n" + String(error.message || "Unknown error").slice(0, 600);
       if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
       else await reply(message);
     }
