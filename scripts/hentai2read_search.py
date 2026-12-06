@@ -69,11 +69,20 @@ def main():
               const seen = new Set();
               const results = [];
               for (const card of cards) {
-                const titleLink = card.querySelector('h3 a[href], h2 a[href], a[href^="/original/"], a[href^="/doujinshi/"], a[href^="/imageset/"]');
-                if (!titleLink) continue;
-                const href = new URL(titleLink.getAttribute('href'), location.origin);
+                // The first link in a card is the cover link; its visible text is
+                // page count, rating and view count. The actual title is the h3 link.
+                const titleLink = card.querySelector('h3 a[href], h2 a[href]');
+                const coverLink = card.querySelector('a[href^="/original/"], a[href^="/doujinshi/"], a[href^="/imageset/"]');
+                const resultLink = titleLink || coverLink;
+                if (!resultLink) continue;
+                const href = new URL(resultLink.getAttribute('href'), location.origin);
                 if (href.origin !== location.origin) continue;
-                const title = clean(titleLink.innerText || titleLink.getAttribute('title') || card.querySelector('img[alt]')?.alt);
+                const title = clean(
+                  titleLink?.innerText ||
+                  titleLink?.getAttribute('title') ||
+                  card.querySelector('img[alt]')?.alt ||
+                  resultLink.getAttribute('title')
+                );
                 if (!title || seen.has(href.href)) continue;
                 seen.add(href.href);
                 const image = card.querySelector('img');
