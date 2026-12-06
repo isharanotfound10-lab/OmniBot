@@ -8,6 +8,7 @@ import html
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -182,6 +183,87 @@ def inspect_gallery(url: str) -> dict[str, object]:
     }
 
 
+def download_with_ranges(
+    download_url: str,
+    destination: Path,
+    total: int,
+    referer: str,
+    connections: int = 16,
+) -> bool:
+    """Try a 16-connection HTTP Range download; return False when unsupported."""
+    if total < connections:
+        return False
+
+    output_dir = destination.parent
+    chunk_size = (total + connections - 1) // connections
+    ranges = []
+    for index in range(connections):
+        start = index * chunk_size
+        end = min(total - 1, start + chunk_size - 1)
+        if start <= end:
+            ranges.append((index, start, end))
+
+    def fetch_part(part: tuple[int, int, int], folder: str) -> tuple[int, Path]:
+        index, start, end = part
+        session = make_session()
+        headers = {
+            "Referer": referer,
+            "Accept": "*/*",
+            "Range": f"bytes={start}-{end}",
+        }
+        try:
+            with session.get(download_url, headers=headers, stream=True,
+                             timeout=(30, 120), allow_redirects=True) as response:
+                if response.status_code != 206:
+                    raise RuntimeError("The server does not support byte-range downloads.")
+                content_range = response.headers.get("Content-Range", "")
+                if not content_range.startswith(f"bytes {start}-{end}/"):
+                    raise RuntimeError("The server returned an invalid byte range.")
+                part_path = Path(folder) / f"part-{index:02d}"
+                written = 0
+                with part_path.open("wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            output.write(chunk)
+                            written += len(chunk)
+                if written != end - start + 1:
+                    raise RuntimeError("A download connection returned an incomplete chunk.")
+                return index, part_path
+        finally:
+            session.close()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="xanime-ranges-", dir=str(output_dir)) as folder:
+            parts = []
+            completed_bytes = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=connections) as pool:
+                futures = [pool.submit(fetch_part, item, folder) for item in ranges]
+                for future in concurrent.futures.as_completed(futures):
+                    part_index, part_path = future.result()
+                    parts.append((part_index, part_path))
+                    completed_bytes += ranges[part_index][2] - ranges[part_index][1] + 1
+                    percent = completed_bytes * 100 / total
+                    print(f"Downloaded {completed_bytes / 1048576:.1f} / {total / 1048576:.1f} MB ({percent:.1f}%)",
+                          flush=True)
+            parts.sort(key=lambda item: item[0])
+            with destination.open("wb") as output:
+                for _, part_path in parts:
+                    with part_path.open("rb") as source:
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            output.write(chunk)
+        if destination.stat().st_size != total:
+            destination.unlink(missing_ok=True)
+            return False
+        print(f"Downloaded {total / 1048576:.1f} / {total / 1048576:.1f} MB (100.0%)", flush=True)
+        return True
+    except Exception:
+        destination.unlink(missing_ok=True)
+        return False
+
+
 def download_episode(url: str, quality: str, output_dir: Path) -> Path:
     if quality not in ALLOWED_QUALITIES:
         raise ValueError("Unsupported quality.")
@@ -194,44 +276,49 @@ def download_episode(url: str, quality: str, output_dir: Path) -> Path:
         raise RuntimeError(f"{quality} is no longer available for this episode. Available: {available}")
 
     headers = {"Referer": final_url, "Accept": "*/*"}
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build a safe, deterministic filename from the episode page title/URL.
+    page_title = clean_text(soup.title.get_text(" ", strip=True)) if soup.title else ""
+    base_name = page_title or Path(urlparse(final_url).path.rstrip("/")).name or "xanime-episode"
+    base_name = re.sub(r"\s*[-|–—]\s*XAnimePorn.*$", "", base_name, flags=re.I)
+    base_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base_name)
+    base_name = re.sub(r"\s+", " ", base_name).strip(" ._")[:120] or "xanime-episode"
+    destination = output_dir / f"{base_name}_{quality}.mp4"
+    suffix = 2
+    while destination.exists():
+        destination = output_dir / f"{base_name}_{quality}_{suffix}.mp4"
+        suffix += 1
+    temp = destination.with_suffix(destination.suffix + ".part")
+
+    # Resolve redirects and inspect the response before attempting parallel ranges.
     with session.get(selected["url"], headers=headers, stream=True,
                      timeout=(30, 120), allow_redirects=True) as response:
         response.raise_for_status()
         content_type = response.headers.get("Content-Type", "").lower()
         if "text/html" in content_type:
             raise RuntimeError("The download endpoint returned HTML instead of a video file.")
-        disposition = response.headers.get("Content-Disposition", "")
-        match = re.search(r"""filename\*?=(?:UTF-8''|")?([^";]+)""", disposition, re.I)
-        if match:
-            from urllib.parse import unquote
-            filename = unquote(match.group(1).strip().strip('"'))
-        else:
-            query_name = (parse_qs(urlparse(selected["url"]).query).get("name") or [""])[0]
-            filename = query_name or f"xanime_{quality}"
-        filename = Path(filename).name
-        if not filename.lower().endswith(".mp4"):
-            filename += ".mp4"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        destination = output_dir / filename
-        if destination.exists():
-            destination = output_dir / f"{destination.stem}_{quality}{destination.suffix}"
-        temp = destination.with_suffix(destination.suffix + ".part")
         total = int(response.headers.get("Content-Length", "0") or 0)
-        downloaded = 0
-        with temp.open("wb") as file:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if not chunk:
-                    continue
-                file.write(chunk)
-                downloaded += len(chunk)
-                if total:
-                    percent = downloaded * 100 / total
-                    print(f"\rDownloaded {downloaded / 1048576:.1f} / {total / 1048576:.1f} MB ({percent:.1f}%)",
-                          end="", flush=True)
-                else:
-                    print(f"\rDownloaded {downloaded / 1048576:.1f} MB", end="", flush=True)
-        print()
-        temp.replace(destination)
+        download_url = response.url
+        if total and download_with_ranges(download_url, temp, total, final_url, connections=16):
+            temp.replace(destination)
+        else:
+            # Some mirrors ignore Range requests; safely fall back to one stream.
+            downloaded = 0
+            with temp.open("wb") as file:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    file.write(chunk)
+                    downloaded += len(chunk)
+                    if total:
+                        percent = downloaded * 100 / total
+                        print(f"\\rDownloaded {downloaded / 1048576:.1f} / {total / 1048576:.1f} MB ({percent:.1f}%)",
+                              end="", flush=True)
+                    else:
+                        print(f"\\rDownloaded {downloaded / 1048576:.1f} MB", end="", flush=True)
+            print()
+            temp.replace(destination)
 
     if destination.stat().st_size < 1024:
         destination.unlink(missing_ok=True)
