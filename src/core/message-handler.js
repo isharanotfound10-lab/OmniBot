@@ -46,6 +46,9 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       // Interpret downloader selections only when they reply to the matching bot menu.
       const quotedText = getQuotedText(msg);
       if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
+          /Hentai2Read\s*[—-]\s*search results/i.test(quotedText)) {
+        text = activePrefix + "h2r reply " + text.trim();
+      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
           /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "hitomi reply " + text.trim();
       } else if (owner && /^\d+$/.test(text.trim()) &&
