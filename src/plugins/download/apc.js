@@ -37,12 +37,11 @@ function keyFor(chat, senderJid, sender) { return chat + ":" + (senderJid || sen
 function menu(results, page) {
   const lines = results.map((item, i) => {
     const meta = [item.rating ? "⭐ " + item.rating : "", item.updated].filter(Boolean).join(" · ");
-    const tags = item.tags?.length ? "\n   " + item.tags.slice(0, 3).join(" • ") : "";
-    return (i + 1) + ". " + item.title + (meta ? "\n   " + meta : "") + tags;
+    return (i + 1) + ". " + item.title + (meta ? "\n   " + meta : "");
   });
   return ["🔎 AllPornComic — search results (Page " + page + ")", "", ...lines, "",
     "Reply with a comic number to download it.",
-    "Reply NEXT for the next page.",
+    (results.length + 1) + ". Next page",
     "This selection expires in 20 minutes."].join("\n");
 }
 
@@ -75,7 +74,7 @@ export default {
         return reply("⌛ That AllPornComic selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
-      if (/^next$/i.test(answer)) {
+      if (/^next$/i.test(answer) || answer === String(current.results.length + 1)) {
         if (active.has(key)) return reply("⏳ Your next AllPornComic page is already loading.");
         active.add(key);
         const workDir = await mkdtemp(path.join(config.tempDir, "apc-search-"));
@@ -108,7 +107,7 @@ export default {
       if (!/^\d+$/.test(answer)) return reply("❌ Reply with a comic number or NEXT.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.results.length)
-        return reply("❌ Choose a comic from 1 to " + current.results.length + ", or reply NEXT.");
+        return reply("❌ Choose a comic from 1 to " + current.results.length + ", or " + (current.results.length + 1) + " for Next page.");
       if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
       const downloader = plugins?.find(p => p.name === "apcdl");
       if (!downloader) return reply("❌ The existing AllPornComic downloader is not loaded.");
