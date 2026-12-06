@@ -75,6 +75,16 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         await reply("⏳ Please wait " + Math.ceil(limited.retryAfterMs / 1000) + "s before using another command.");
         continue;
       }
+
+      // Acknowledge commands and recognized menu replies. Keep ping's distinctive reaction.
+      const commandName = text.slice(activePrefix.length).trim().split(/\s+/)[0]?.toLowerCase();
+      const reaction = ["ping", "p"].includes(commandName) ? "🏓" : "👀";
+      try {
+        await sock.sendMessage(chat, { react: { text: reaction, key: msg.key } });
+      } catch (error) {
+        logger.warn({ err: error }, "Could not react to incoming command");
+      }
+
       await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger, prefix: activePrefix });
     }
   };
