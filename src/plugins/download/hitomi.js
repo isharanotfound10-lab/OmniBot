@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,23 +36,32 @@ function keyFor(chat, senderJid, sender) {
   return chat + ":" + (senderJid || sender);
 }
 
-function menu(results, page) {
+function menu(results, page, chunkIndex = 0) {
   const header = "🔎 Hitomi.la — search results (Page " + page + ")\n\n";
   const footer = "\n\nReply with a gallery number to download it.\nThis selection expires in 20 minutes.";
-  const visible = [];
+  const chunks = [];
+  let chunk = [];
+  let count = 0;
   let caption = header;
   for (const item of results) {
-    const line = (visible.length + 1) + ". " + item.title + "\n";
-    const nextLine = caption + line + footer + "\n" + (visible.length + 2) + ". Next";
-    if (nextLine.length > 1024) break;
-    visible.push(item);
-    caption += line;
+    const line = (count + 1) + ". " + item.title + "\n";
+    if (chunk.length && (caption + line + footer + "\n" + (count + 2) + ". More results").length > 1024) {
+      chunks.push(chunk);
+      chunk = [];
+      caption = header;
+    }
+    chunk.push(item);
+    count++;
+    caption += count + ". " + item.title + "\n";
   }
-  const nextLine = footer + "\n" + (visible.length + 1) + ". Next";
-  caption += nextLine;
-  return { caption, results: visible };
+  if (chunk.length) chunks.push(chunk);
+  const offset = chunks.slice(0, chunkIndex).reduce((n, part) => n + part.length, 0);
+  const current = chunks[chunkIndex] || [];
+  const lines = current.map((item, i) => (offset + i + 1) + ". " + item.title);
+  const nextNumber = offset + current.length + 1;
+  const action = chunkIndex < chunks.length - 1 ? "More results" : "Next page";
+  return { caption: (header + lines.join("\n") + footer + "\n" + nextNumber + ". " + action).slice(0, 1024), chunks };
 }
-
 function noResultsMessage(data, prefix) {
   const diagnostic = data?.diagnostic;
   if (!diagnostic) return prefix;
@@ -85,7 +94,23 @@ export default {
         return reply("⌛ That Hitomi search selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
-      if (answer === "next" || answer === String(current.results.length + 1)) {
+      const chunkIndex = current.chunkIndex || 0;
+      const currentChunk = current.chunks?.[chunkIndex] || current.results;
+      const offset = (current.chunks || []).slice(0, chunkIndex).reduce((n, part) => n + part.length, 0);
+      const moreNumber = offset + currentChunk.length + 1;
+      if (answer === String(moreNumber) && chunkIndex < (current.chunks?.length || 1) - 1) {
+        const nextChunk = chunkIndex + 1;
+        const listing = menu(current.results, current.page, nextChunk);
+        if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
+        try {
+          await sock.sendMessage(chat, { image: current.screenshot, caption: listing.caption, edit: current.promptKey });
+          pending.set(key, { ...current, chunkIndex: nextChunk, createdAt: Date.now() });
+        } catch (error) {
+          await reply("❌ Couldn't update the Hitomi results message. " + String(error.message || "").slice(0, 250));
+        }
+        return;
+      }
+      if (answer === "next" || answer === String(moreNumber)) {
         const nextPage = current.page + 1;
         if (active.has(key)) return reply("⏳ Your next Hitomi page is already loading.");
         active.add(key);
@@ -93,7 +118,7 @@ export default {
         try {
           const data = await runSearch(current.query, nextPage, path.join(workDir, "hitomi-results.png"));
           if (!data.results?.length) return reply(noResultsMessage(data, "❌ No more Hitomi results were found."));
-          const listing = menu(data.results, nextPage);
+          const listing = menu(data.results, nextPage, 0);
           const image = await sock.sendMessage(chat, {
             image: { url: data.screenshot },
             caption: listing.caption
@@ -124,7 +149,7 @@ export default {
         return reply("❌ Choose a gallery from 1 to " + current.results.length + ", or " +
           (current.results.length + 1) + " for Next.");
       }
-      const selected = current.results[index];
+      if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);\n      const selected = current.results[index];
       const downloader = plugins?.find(plugin => plugin.name === "hldl");
       if (!downloader) return reply("❌ The existing Hitomi downloader plugin is not loaded.");
       return downloader.execute({ ...context, args: [selected.url], command: "hldl" });
@@ -150,7 +175,7 @@ export default {
         else await reply(message);
         return;
       }
-      const listing = menu(data.results, 1);
+      const listing = menu(data.results, 1, 0);
       const image = await sock.sendMessage(chat, {
         image: { url: data.screenshot },
         caption: listing.caption
