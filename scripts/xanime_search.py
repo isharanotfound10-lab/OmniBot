@@ -13,12 +13,12 @@ BASE = "https://xanimeporn.com"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 
 def clean(value):
-    return re.sub(r"\\s+", " ", html.unescape(value or "")).strip()
+    return re.sub(r"\s+", " ", html.unescape(value or "")).strip()
 
 def series_name(title):
-    value = re.sub(r"\\s*\\[(?:sub[- ]?eng|eng sub|subbed)\\]\\s*$", "", title, flags=re.I)
-    value = re.sub(r"\\s*[-–—:]?\\s*episode\\s*[-:#]?\\s*\\d+(?:[.\\-]\\d+)?\\s*$", "", value, flags=re.I)
-    value = re.sub(r"\\s*[-–—:]?\\s*ep\\.?\\s*\\d+\\s*$", "", value, flags=re.I)
+    value = re.sub(r"\s*\[(?:sub[- ]?eng|eng sub|subbed)\]\s*$", "", title, flags=re.I)
+    value = re.sub(r"\s*[-–—:]?\s*episode\s*[-:#]?\s*\d+(?:[.\-]\d+)?\s*$", "", value, flags=re.I)
+    value = re.sub(r"\s*[-–—:]?\s*ep\.?\s*\d+\s*$", "", value, flags=re.I)
     return value.strip(" -–—:|") or title
 
 def main():
@@ -47,7 +47,7 @@ def main():
         if not key:
             continue
         group = grouped.setdefault(key, {"title": name, "url": href, "episodes": [], "thumbnail": ""})
-        if len(title) > len(group["title"]):
+        if len(name) > len(group["title"]):
             group["title"] = name
         if href not in group["episodes"]:
             group["episodes"].append(href)
