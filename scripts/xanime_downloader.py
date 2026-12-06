@@ -234,8 +234,17 @@ def download_with_ranges(
 
     try:
         with tempfile.TemporaryDirectory(prefix="xanime-ranges-", dir=str(output_dir)) as folder:
+            parts = []
+            completed_bytes = 0
             with concurrent.futures.ThreadPoolExecutor(max_workers=connections) as pool:
-                parts = list(pool.map(lambda item: fetch_part(item, folder), ranges))
+                futures = [pool.submit(fetch_part, item, folder) for item in ranges]
+                for future in concurrent.futures.as_completed(futures):
+                    part_index, part_path = future.result()
+                    parts.append((part_index, part_path))
+                    completed_bytes += ranges[part_index][2] - ranges[part_index][1] + 1
+                    percent = completed_bytes * 100 / total
+                    print(f"Downloaded {completed_bytes / 1048576:.1f} / {total / 1048576:.1f} MB ({percent:.1f}%)",
+                          flush=True)
             parts.sort(key=lambda item: item[0])
             with destination.open("wb") as output:
                 for _, part_path in parts:
