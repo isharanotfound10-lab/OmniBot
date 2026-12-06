@@ -14,7 +14,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 
 def clean(value):
-    return re.sub(r"\\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
 def main():
@@ -62,7 +62,7 @@ def main():
             page.wait_for_timeout(900)
 
             data = page.evaluate("""() => {
-              const clean = value => (value || '').replace(/\\s+/g, ' ').trim();
+              const clean = value => (value || '').replace(/\s+/g, ' ').trim();
               // Remove sponsored/native promotion cards before extracting or capturing.
               document.querySelectorAll('article[data-promo-slot], article[rel~="sponsored"], [data-native]').forEach(node => node.remove());
               const cards = [...document.querySelectorAll('article[data-card="true"]')];
@@ -78,7 +78,7 @@ def main():
                 seen.add(href.href);
                 const image = card.querySelector('img');
                 const text = clean(card.innerText);
-                const pages = text.match(/\\b(\\d+)\\s+pages?\\b/i);
+                const pages = text.match(/\b(\d+)\s+pages?\b/i);
                 const artist = card.querySelector('p a[href*="/artist/"]');
                 results.push({
                   title,
