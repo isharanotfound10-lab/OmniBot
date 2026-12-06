@@ -15,7 +15,7 @@ function getText(message) {
 
 function getQuotedText(message) {
   const quoted = message?.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-  return quoted?.conversation || quoted?.extendedTextMessage?.text || "";
+  return quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.videoMessage?.caption || quoted?.documentMessage?.caption || "";
 }
 
 function matchesOwnerNumber(jid, ownerNumber) {
@@ -45,7 +45,10 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
 
       // Interpret downloader selections only when they reply to the matching bot menu.
       const quotedText = getQuotedText(msg);
-      if (owner && /^\d+$/.test(text.trim()) &&
+      if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
+          /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
+        text = activePrefix + "hitomi reply " + text.trim();
+      } else if (owner && /^\d+$/.test(text.trim()) &&
           /XAnime\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "xanime reply " + text.trim();
       } else if (owner && /^[1-4]$/.test(text.trim()) &&
@@ -72,6 +75,16 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         await reply("⏳ Please wait " + Math.ceil(limited.retryAfterMs / 1000) + "s before using another command.");
         continue;
       }
+
+      // Acknowledge commands and recognized menu replies. Keep ping's distinctive reaction.
+      const commandName = text.slice(activePrefix.length).trim().split(/\s+/)[0]?.toLowerCase();
+      const reaction = ["ping", "p"].includes(commandName) ? "🏓" : "👀";
+      try {
+        await sock.sendMessage(chat, { react: { text: reaction, key: msg.key } });
+      } catch (error) {
+        logger.warn({ err: error }, "Could not react to incoming command");
+      }
+
       await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger, prefix: activePrefix });
     }
   };
