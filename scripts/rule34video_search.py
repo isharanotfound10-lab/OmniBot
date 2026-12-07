@@ -76,7 +76,7 @@ def capture_results_element(html, screenshot_path, selector):
     # server-rendered search results.
     base_tag = '<base href="' + BASE + '/">'
     if re.search(r"<head[^>]*>", html, flags=re.I):
-        html = re.sub(r"(<head[^>]*>)", r"\\1" + base_tag, html, count=1, flags=re.I)
+        html = re.sub(r"(<head[^>]*>)", lambda match: match.group(1) + base_tag, html, count=1, flags=re.I)
     else:
         html = base_tag + html
 
@@ -179,6 +179,7 @@ def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=
         # Prefer the exact container the user identified. Some Rule34Video
         # result layouts omit its ID but retain the same .thumbs grid wrapper.
         results_selector = "#custom_list_videos_videos_list_search_items"
+        screenshot_html = response.text
         if not soup.select_one(results_selector):
             grid = next(
                 (node for node in soup.select("div.thumbs.clearfix")
@@ -186,23 +187,23 @@ def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=
                 None,
             )
             if grid:
-                results_selector = "div.thumbs.clearfix"
+                grid["id"] = "omnibot-r34-results-grid"
+                results_selector = "#omnibot-r34-results-grid"
+                screenshot_html = str(soup)
             else:
                 first_card = cards[0]
                 parent = first_card.parent
                 while parent and parent.name != "body" and len(parent.select(".item.thumb")) < 2:
                     parent = parent.parent
                 if parent and parent.name != "body":
-                    results_selector = parent.name
-                    if parent.get("id"):
-                        results_selector += "#" + parent["id"]
-                    elif parent.get("class"):
-                        results_selector += "".join("." + name for name in parent.get("class", []))
+                    parent["id"] = "omnibot-r34-results-grid"
+                    results_selector = "#omnibot-r34-results-grid"
+                    screenshot_html = str(soup)
                 else:
                     raise RuntimeError(
                         "Found video cards but could not identify their shared results-grid container."
                     )
-        screenshot = capture_results_element(response.text, screenshot_path, results_selector)
+        screenshot = capture_results_element(screenshot_html, screenshot_path, results_selector)
     return {
         "query": query,
         "page": page,
