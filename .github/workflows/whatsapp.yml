@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p auth_info
-          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --branch main --status success --limit 20 --json databaseId --jq '.[].databaseId')
+          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --branch main --limit 20 --json databaseId --jq '.[].databaseId')
           restored=false
           for run_id in "${run_ids[@]}"; do
             restore_dir="$RUNNER_TEMP/omnibot-session"
