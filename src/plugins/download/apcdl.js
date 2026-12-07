@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readdir, rm, stat, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(new URL("../../../scripts/allporncomic_downloader.py", import.meta.url));
-const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 2_000_000_000;
 
 function extractUrl(input) {
   const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
@@ -33,7 +33,7 @@ export default {
     try {
       await reply("📥 AllPornComic download started. I'll send the ZIP when it finishes.");
       const { stdout } = await execFileAsync("python3", [scriptPath, url, "-o", workDir], {
-        timeout: 20 * 60 * 1000,
+        timeout: 2 * 60 * 60 * 1000,
         maxBuffer: 3 * 1024 * 1024
       });
       const files = await readdir(workDir);
@@ -41,13 +41,11 @@ export default {
       if (!zipName) throw new Error("Downloader finished without producing a ZIP archive.");
       const zipPath = path.join(workDir, zipName);
       const info = await stat(zipPath);
-      const maxBytes = Number(config.maxDownloadMb || 100) * 1024 * 1024;
-      if (info.size > Math.min(maxBytes, MAX_ARCHIVE_BYTES)) {
-        throw new Error("The ZIP is larger than the configured 100 MB test limit.");
+      if (!info.size || info.size > MAX_ARCHIVE_BYTES) {
+        throw new Error("The ZIP is empty or exceeds WhatsApp document size limits.");
       }
-      const buffer = await readFile(zipPath);
       await sock.sendMessage(chat, {
-        document: buffer,
+        document: { url: zipPath },
         mimetype: "application/zip",
         fileName: zipName,
         caption: "✅ AllPornComic ZIP ready."
