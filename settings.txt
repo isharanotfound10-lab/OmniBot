@@ -1,3 +1,3 @@
-# Public bot configuration. This phone number is visible to anyone who can view this repository.
+# Non-secret bot configuration. Keep phone numbers and encryption keys in GitHub Secrets.
 AUTH_METHOD=pairing
 PREFIX=.
