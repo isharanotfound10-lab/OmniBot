@@ -6,23 +6,27 @@ A modular WhatsApp bot built with Baileys, with search/download plugins, QR and 
 
 ## GitHub Actions setup
 
-The WhatsApp workflow is designed for GitHub-hosted runners.
+After forking the repository:
 
-1. Open the repository's **Settings → Secrets and variables → Actions**.
-2. Add these repository secrets:
-   - `BOT_NUMBER`: the bot's WhatsApp number in international format, including country code.
-   - `SESSION_ENCRYPTION_KEY`: a random secret of at least 32 characters. Generate one locally with `openssl rand -hex 32`. Never commit or share it.
-   - `OWNER_NUMBER` is optional. If omitted, the bot number is treated as the owner.
-3. Run **Actions → OmniBot WhatsApp → Run workflow**.
-4. On the first run, enter the pairing code shown in the Actions log in WhatsApp → Linked devices → Link with phone number.
+1. Open `settings.txt` and replace `YOUR_NUMBER` with your WhatsApp number in international format (country code plus digits, no plus sign or spaces). Optionally set `OWNER_NUMBER`; if left blank, the bot number is the owner.
+2. Generate a session encryption key **once**. You can run this from the repository folder on a computer with Node.js:
+   ```bash
+   node scripts/generate-session-key.js
+   ```
+   Copy the generated 64-character value. You do not need to generate it again for later runs.
+3. In the fork, open **Settings → Secrets and variables → Actions → New repository secret**. Name it exactly `SESSION_ENCRYPTION_KEY` and paste the generated value as its secret value.
+4. Run **Actions → OmniBot WhatsApp → Run workflow**.
+5. On the first run, enter the pairing code shown in the Actions log in WhatsApp → Linked devices → Link with phone number.
+
+The bot number and normal configuration live in `settings.txt`; the encryption key stays in GitHub Secrets. Never put the encryption key in `settings.txt` or commit it to the repository.
 
 ### Persistent WhatsApp login
 
 After the bot stops at its scheduled runner checkpoint, the workflow encrypts the Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as a GitHub Actions artifact. On the next run, it downloads and decrypts the latest saved artifact automatically.
 
-- The session encryption key stays in GitHub Actions Secrets.
+- Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
-- Keep `SESSION_ENCRYPTION_KEY` unchanged. If you lose or replace it, the old session cannot be decrypted and you will need to pair again.
+- If you lose or replace the key, the old session cannot be decrypted and you will need to pair again.
 - Session artifacts are retained for 90 days. Run the workflow again before the saved artifact expires.
 
 ### GitHub-hosted runner limit
@@ -60,7 +64,7 @@ Download and search commands are discovered automatically from `src/plugins/**`.
 ## Security
 
 - Never commit `.env`, `auth_info/`, or the session encryption key.
-- Keep phone numbers in GitHub Actions Secrets, not in tracked files.
+- Keep `SESSION_ENCRYPTION_KEY` in GitHub Actions Secrets.
 - Do not add arbitrary `.eval` or shell-execution commands.
 - Treat user URLs as untrusted and validate domains before downloading.
 - Downloaded documents are capped at WhatsApp's 2 GB document-size ceiling; actual upload success also depends on WhatsApp and runner/network conditions.
