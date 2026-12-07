@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_search.py", import.meta.url));
@@ -133,13 +135,16 @@ function parseSelections(answer, groups) {
 }
 
 async function executeSearch(ctx, state, promptKey) {
-  const { sock, chat, reply, msg } = ctx;
+  const { sock, chat, reply, msg, config } = ctx;
+  const workDir = await mkdtemp(path.join(config.tempDir, "r34-search-"));
+  try {
+  const screenshotPath = path.join(workDir, "r34-results.png");
   const args = [
     "search", "--query", state.query, "--page", String(state.page || 1),
     "--tag-ids", state.selected.tag.join(","),
     "--category-ids", state.selected.category.join(","),
     "--model-ids", state.selected.artist.join(","),
-    "--sort", state.sort,
+    "--sort", state.sort, "--screenshot", screenshotPath,
   ];
   await deleteMessage(sock, chat, msg?.key);
   await sock.sendMessage(chat, { text: "🔎 Searching Rule34Video…" + (state.sort !== "post_date" ? "\nSort: " + state.sort : ""), edit: promptKey });
@@ -152,15 +157,20 @@ async function executeSearch(ctx, state, promptKey) {
       return;
     }
     const menu = buildResultsMenu(data.results, data.page, data.total_pages);
-    await sock.sendMessage(chat, { text: menu.caption, edit: promptKey });
+    const screenshot = await readFile(data.screenshot || screenshotPath);
+    const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
+    await deleteMessage(sock, chat, promptKey);
     pending.set(state.key, {
       mode: "results", key: state.key, query: state.query, page: data.page,
       totalPages: data.total_pages, results: data.results, chunks: menu.chunks,
-      chunkIndex: 0, promptKey, createdAt: Date.now(), selected: state.selected, sort: state.sort,
+      chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: state.selected, sort: state.sort,
     });
   } catch (error) {
     await sock.sendMessage(chat, { text: "❌ Rule34Video search failed.\n" + String(error.message || error).slice(0, 500), edit: promptKey });
     pending.delete(state.key);
+  }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
   }
 }
 
@@ -179,31 +189,37 @@ async function handleReply(ctx, key, current, answer) {
   if (answer === String(nextNumber) && chunkIndex < (current.chunks?.length || 1) - 1) {
     const menu = buildResultsMenu(current.results, current.page, current.totalPages, chunkIndex + 1);
     await deleteMessage(sock, chat, msg?.key);
-    await sock.sendMessage(chat, { text: menu.caption, edit: current.promptKey });
-    pending.set(key, { ...current, chunkIndex: chunkIndex + 1, createdAt: Date.now() });
+    const image = await sock.sendMessage(chat, { image: current.screenshot, caption: menu.caption });
+    await deleteMessage(sock, chat, current.promptKey);
+    pending.set(key, { ...current, promptKey: image?.key, chunkIndex: chunkIndex + 1, createdAt: Date.now() });
     return;
   }
   if ((answer === "next" || answer === String(nextNumber)) &&
       chunkIndex === (current.chunks?.length || 1) - 1 && current.page < current.totalPages) {
     if (active.has(key)) return reply("⏳ Your next Rule34Video page is already loading.");
     active.add(key);
+    const workDir = await mkdtemp(path.join(ctx.config.tempDir, "r34-search-"));
     try {
+      const screenshotPath = path.join(workDir, "r34-results.png");
       const args = [
         "search", "--query", current.query, "--page", String(current.page + 1),
         "--tag-ids", current.selected.tag.join(","),
         "--category-ids", current.selected.category.join(","),
         "--model-ids", current.selected.artist.join(","),
-        "--sort", current.sort,
+        "--sort", current.sort, "--screenshot", screenshotPath,
       ];
       const data = await runPython(args);
       if (!data.results?.length) return reply("❌ No more Rule34Video results were found.");
       const menu = buildResultsMenu(data.results, data.page, data.total_pages);
+      const screenshot = await readFile(data.screenshot || screenshotPath);
       await deleteMessage(sock, chat, msg?.key);
-      await sock.sendMessage(chat, { text: menu.caption, edit: current.promptKey });
-      pending.set(key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, createdAt: Date.now() });
+      const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
+      await deleteMessage(sock, chat, current.promptKey);
+      pending.set(key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now() });
     } catch (error) {
       await reply("❌ Could not load the next Rule34Video page.\n" + String(error.message || error).slice(0, 400));
     } finally {
+      await rm(workDir, { recursive: true, force: true });
       active.delete(key);
     }
     return;
@@ -223,7 +239,7 @@ export default {
   category: "download",
   description: "Search Rule34Video with tag, category and artist filters",
   async execute(ctx) {
-    const { args, reply, sock, chat, senderJid, sender, isOwner, plugins } = ctx;
+    const { args, reply, sock, chat, senderJid, sender, isOwner, plugins, config } = ctx;
     if (!isOwner) return reply("🔒 This command is owner-only while being tested.");
     const key = chat + ":" + (senderJid || sender);
     const input = args.join(" ").trim();
@@ -255,16 +271,24 @@ export default {
         ["artist", "Artists", parsed.filters.artist],
       ].filter(([, , values]) => values.length);
       if (!requested.length) {
+        const workDir = await mkdtemp(path.join(config.tempDir, "r34-search-"));
+        try {
+        const screenshotPath = path.join(workDir, "r34-results.png");
         const status = await reply("🔎 Searching Rule34Video for: " + (parsed.query || "all videos"));
-        const data = await runPython(["search", "--query", parsed.query, "--page", "1", "--sort", parsed.sort]);
+        const data = await runPython(["search", "--query", parsed.query, "--page", "1", "--sort", parsed.sort, "--screenshot", screenshotPath]);
         if (!data.results?.length) {
           const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
           return sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: status?.key });
         }
         const menu = buildResultsMenu(data.results, 1, data.total_pages);
-        await sock.sendMessage(chat, { text: menu.caption, edit: status?.key });
-        pending.set(key, { mode: "results", key, query: parsed.query, page: 1, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, promptKey: status?.key, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort });
+        const screenshot = await readFile(data.screenshot || screenshotPath);
+        const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
+        await deleteMessage(sock, chat, status?.key);
+        pending.set(key, { mode: "results", key, query: parsed.query, page: 1, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort });
         return;
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+        }
       }
 
       const groups = [];
