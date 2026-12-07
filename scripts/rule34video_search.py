@@ -98,23 +98,54 @@ def capture_results_element(html, screenshot_path, selector):
             page.evaluate("""async (selector) => {
               const root = document.querySelector(selector);
               if (!root) return;
-              root.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
+              root.querySelectorAll('img').forEach(img => {
+                img.loading = 'eager';
+                img.setAttribute('loading', 'eager');
+              });
+
+              // Scroll through the entire results grid in viewport-sized steps.
+              // This triggers any remaining lazy-loaded thumbnails near the
+              // bottom before taking the element screenshot.
+              const step = Math.max(500, Math.floor(window.innerHeight * 0.75));
+              let previousHeight = -1;
+              for (let pass = 0; pass < 30; pass++) {
+                const height = Math.max(
+                  document.body.scrollHeight,
+                  document.documentElement.scrollHeight
+                );
+                for (let y = 0; y < height; y += step) {
+                  window.scrollTo(0, y);
+                  await new Promise(resolve => setTimeout(resolve, 180));
+                }
+                window.scrollTo(0, height);
+                await new Promise(resolve => setTimeout(resolve, 700));
+                const nextHeight = Math.max(
+                  document.body.scrollHeight,
+                  document.documentElement.scrollHeight
+                );
+                if (nextHeight === previousHeight || nextHeight <= height) break;
+                previousHeight = nextHeight;
+              }
+
+              // Wait for every thumbnail in the results container, including
+              // those that only began loading after scrolling into view.
               const images = [...root.querySelectorAll('img')];
               for (const img of images) {
                 img.scrollIntoView({block: 'center'});
                 await Promise.race([
                   new Promise(resolve => {
-                    if (img.complete) return resolve();
+                    if (img.complete && img.naturalWidth > 0) return resolve();
                     img.addEventListener('load', resolve, {once: true});
                     img.addEventListener('error', resolve, {once: true});
                   }),
-                  new Promise(resolve => setTimeout(resolve, 1800))
+                  new Promise(resolve => setTimeout(resolve, 2500))
                 ]);
               }
+              await new Promise(resolve => setTimeout(resolve, 500));
               window.scrollTo(0, 0);
               await new Promise(resolve => setTimeout(resolve, 300));
             }""", selector)
-            element.screenshot(path=str(screenshot), animations="disabled", timeout=45000)
+            element.screenshot(path=str(screenshot), animations="disabled", timeout=60000)
         finally:
             browser.close()
     return str(screenshot)
