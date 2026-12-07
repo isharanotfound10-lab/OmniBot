@@ -29,9 +29,9 @@ function runPython(args) {
 }
 
 function extractUrl(value) {
-  const text = value.replace(/\\\\/g, "");
-  const markdown = text.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = text.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const text = value.replace(/\\/g, "");
+  const markdown = text.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = text.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -39,7 +39,7 @@ function parseSearchInput(input) {
   const filters = { tag: [], category: [], artist: [] };
   let sort = "post_date";
   const queryParts = [];
-  const token = /(?:^|\\s)(tag|category|artist|sort):(?:"([^"]+)"|'([^']+)'|(\\S+))/gi;
+  const token = /(?:^|\s)(tag|category|artist|sort):(?:"([^"]+)"|'([^']+)'|(\S+))/gi;
   let last = 0, match;
   while ((match = token.exec(input))) {
     queryParts.push(input.slice(last, match.index));
@@ -54,7 +54,7 @@ function parseSearchInput(input) {
     last = token.lastIndex;
   }
   queryParts.push(input.slice(last));
-  return { query: queryParts.join(" ").replace(/\\s+/g, " ").trim(), filters, sort };
+  return { query: queryParts.join(" ").replace(/\s+/g, " ").trim(), filters, sort };
 }
 
 async function getSuggestions(kind, query) {
@@ -118,7 +118,7 @@ async function deleteMessage(sock, chat, key) {
 
 function parseSelections(answer, groups) {
   const sections = answer.split(",").map(value => value.trim());
-  if (sections.length !== groups.length || sections.some(value => !/^(?:0|\\d+(?:\\+\\d+)*)$/.test(value))) return null;
+  if (sections.length !== groups.length || sections.some(value => !/^(?:0|\d+(?:\+\d+)*)$/.test(value))) return null;
   const selected = { tag: [], category: [], artist: [] };
   for (let index = 0; index < groups.length; index++) {
     const value = sections[index];
@@ -142,11 +142,11 @@ async function executeSearch(ctx, state, promptKey) {
     "--sort", state.sort,
   ];
   await deleteMessage(sock, chat, msg?.key);
-  await sock.sendMessage(chat, { text: "🔎 Searching Rule34Video…" + (state.sort !== "post_date" ? "\\nSort: " + state.sort : ""), edit: promptKey });
+  await sock.sendMessage(chat, { text: "🔎 Searching Rule34Video…" + (state.sort !== "post_date" ? "\nSort: " + state.sort : ""), edit: promptKey });
   try {
     const data = await runPython(args);
     if (!data.results?.length) {
-      const diagnostic = data.diagnostic?.body ? "\\n\\n" + data.diagnostic.body.slice(0, 300) : "";
+      const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
       await sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: promptKey });
       pending.delete(state.key);
       return;
@@ -159,7 +159,7 @@ async function executeSearch(ctx, state, promptKey) {
       chunkIndex: 0, promptKey, createdAt: Date.now(), selected: state.selected, sort: state.sort,
     });
   } catch (error) {
-    await sock.sendMessage(chat, { text: "❌ Rule34Video search failed.\\n" + String(error.message || error).slice(0, 500), edit: promptKey });
+    await sock.sendMessage(chat, { text: "❌ Rule34Video search failed.\n" + String(error.message || error).slice(0, 500), edit: promptKey });
     pending.delete(state.key);
   }
 }
@@ -202,13 +202,13 @@ async function handleReply(ctx, key, current, answer) {
       await sock.sendMessage(chat, { text: menu.caption, edit: current.promptKey });
       pending.set(key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, createdAt: Date.now() });
     } catch (error) {
-      await reply("❌ Could not load the next Rule34Video page.\\n" + String(error.message || error).slice(0, 400));
+      await reply("❌ Could not load the next Rule34Video page.\n" + String(error.message || error).slice(0, 400));
     } finally {
       active.delete(key);
     }
     return;
   }
-  if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
+  if (!/^\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
   const index = Number(answer) - 1;
   if (index < 0 || index >= current.results.length) return reply("❌ Choose a video from 1 to " + current.results.length + ".");
   await deleteMessage(sock, chat, msg?.key);
@@ -258,7 +258,7 @@ export default {
         const status = await reply("🔎 Searching Rule34Video for: " + (parsed.query || "all videos"));
         const data = await runPython(["search", "--query", parsed.query, "--page", "1", "--sort", parsed.sort]);
         if (!data.results?.length) {
-          const diagnostic = data.diagnostic?.body ? "\\n\\n" + data.diagnostic.body.slice(0, 300) : "";
+          const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
           return sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: status?.key });
         }
         const menu = buildResultsMenu(data.results, 1, data.total_pages);
@@ -283,7 +283,7 @@ export default {
         promptKey: sent?.key, createdAt: Date.now(), page: 1,
       });
     } catch (error) {
-      await reply("❌ Rule34Video search failed.\\n" + String(error.message || error).slice(0, 500));
+      await reply("❌ Rule34Video search failed.\n" + String(error.message || error).slice(0, 500));
     } finally {
       active.delete(key);
     }
