@@ -18,16 +18,21 @@ jobs:
     timeout-minutes: 360
     env:
       AUTH_METHOD: pairing
+      BOT_NUMBER: ${{ secrets.BOT_NUMBER }}
+      OWNER_NUMBER: ${{ secrets.OWNER_NUMBER || secrets.BOT_NUMBER }}
+      PAIRING_PHONE_NUMBER: ${{ secrets.BOT_NUMBER }}
       PREFIX: "."
       LOG_LEVEL: info
     steps:
       - uses: actions/checkout@v4
 
       - name: Check bot settings
+        env:
+          BOT_NUMBER: ${{ secrets.BOT_NUMBER }}
         shell: bash
         run: |
-          if ! grep -Eq '^BOT_NUMBER=[+]?[0-9]{8,15}$' settings.txt; then
-            echo "::error::Set BOT_NUMBER in the root settings.txt file using international format."
+          if [[ ! "$BOT_NUMBER" =~ ^\+?[0-9]{8,15}$ ]]; then
+            echo "::error::Add BOT_NUMBER to Settings > Secrets and variables > Actions using international format."
             exit 1
           fi
 
