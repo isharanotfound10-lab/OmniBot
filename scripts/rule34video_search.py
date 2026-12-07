@@ -66,22 +66,35 @@ def suggestions(kind, query):
     return items[:20]
 
 
-def capture_results_element(url, screenshot_path):
-    """Capture only Rule34Video's actual video-results grid."""
+def capture_results_element(html, screenshot_path, selector):
+    """Render the same HTML used by the search parser and capture its results grid."""
     screenshot = Path(screenshot_path).expanduser().resolve()
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    selector = "#custom_list_videos_videos_list_search_items"
+
+    # Use the HTML returned to the requests session: navigating Chromium to the
+    # URL separately can get a different Cloudflare/guest response or omit the
+    # server-rendered search results.
+    base_tag = '<base href="' + BASE + '/">'
+    if re.search(r"<head[^>]*>", html, flags=re.I):
+        html = re.sub(r"(<head[^>]*>)", r"\\1" + base_tag, html, count=1, flags=re.I)
+    else:
+        html = base_tag + html
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
-            page = browser.new_page(viewport={"width": 1440, "height": 1200}, device_scale_factor=1, user_agent=UA)
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            try:
-                page.wait_for_selector(selector, state="attached", timeout=30000)
-            except PlaywrightTimeoutError as exc:
-                raise RuntimeError("Rule34Video video-results element " + selector + " was not found for the screenshot.") from exc
-            element = page.locator(selector)
+            page = browser.new_page(
+                viewport={"width": 1440, "height": 1200},
+                device_scale_factor=1,
+                user_agent=UA,
+            )
+            page.set_content(html, wait_until="domcontentloaded", timeout=60000)
+            element = page.locator(selector).first
+            if not element.count():
+                raise RuntimeError(
+                    "The search HTML did not contain the results container "
+                    + selector + ". The page may have returned a different layout."
+                )
             page.evaluate("""async (selector) => {
               const root = document.querySelector(selector);
               if (!root) return;
@@ -95,17 +108,16 @@ def capture_results_element(url, screenshot_path):
                     img.addEventListener('load', resolve, {once: true});
                     img.addEventListener('error', resolve, {once: true});
                   }),
-                  new Promise(resolve => setTimeout(resolve, 2500))
+                  new Promise(resolve => setTimeout(resolve, 1800))
                 ]);
               }
               window.scrollTo(0, 0);
-              await new Promise(resolve => setTimeout(resolve, 400));
+              await new Promise(resolve => setTimeout(resolve, 300));
             }""", selector)
-            element.screenshot(path=str(screenshot), animations="disabled", timeout=30000)
+            element.screenshot(path=str(screenshot), animations="disabled", timeout=45000)
         finally:
             browser.close()
     return str(screenshot)
-
 
 def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=None):
     if not 1 <= page <= 100:
@@ -164,7 +176,33 @@ def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=
     pages = [int(node["data-page"]) for node in soup.select("nav.fs-ui.fs-pages [data-page]") if str(node.get("data-page", "")).isdigit()]
     screenshot = None
     if results and screenshot_path:
-        screenshot = capture_results_element(response.url, screenshot_path)
+        # Prefer the exact container the user identified. Some Rule34Video
+        # result layouts omit its ID but retain the same .thumbs grid wrapper.
+        results_selector = "#custom_list_videos_videos_list_search_items"
+        if not soup.select_one(results_selector):
+            grid = next(
+                (node for node in soup.select("div.thumbs.clearfix")
+                 if node.select(".item.thumb")),
+                None,
+            )
+            if grid:
+                results_selector = "div.thumbs.clearfix"
+            else:
+                first_card = cards[0]
+                parent = first_card.parent
+                while parent and parent.name != "body" and len(parent.select(".item.thumb")) < 2:
+                    parent = parent.parent
+                if parent and parent.name != "body":
+                    results_selector = parent.name
+                    if parent.get("id"):
+                        results_selector += "#" + parent["id"]
+                    elif parent.get("class"):
+                        results_selector += "".join("." + name for name in parent.get("class", []))
+                else:
+                    raise RuntimeError(
+                        "Found video cards but could not identify their shared results-grid container."
+                    )
+        screenshot = capture_results_element(response.text, screenshot_path, results_selector)
     return {
         "query": query,
         "page": page,
