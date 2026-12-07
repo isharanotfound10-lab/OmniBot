@@ -154,7 +154,7 @@ def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=
     if not 1 <= page <= 100:
         raise ValueError("Invalid Rule34Video search page.")
     if query:
-        slug = re.sub(r"\\s+", "-", query.strip())
+        slug = re.sub(r"\s+", "-", query.strip())
         url = f"{BASE}/search/{quote(slug, safe='-_')}/"
     else:
         url = BASE + "/"
