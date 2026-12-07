@@ -27,6 +27,28 @@ const useMultiFileAuthState =
   baileys.default?.useMultiFileAuthState ??
   baileys.default?.default?.useMultiFileAuthState;
 
+let activeSocket = null;
+let shutdownRequested = false;
+let shutdownHandlersRegistered = false;
+
+function registerShutdownHandlers() {
+  if (shutdownHandlersRegistered) return;
+  shutdownHandlersRegistered = true;
+  const shutdown = signal => {
+    shutdownRequested = true;
+    logger.info({ signal }, "Stopping OmniBot cleanly before the runner session ends");
+    try {
+      activeSocket?.end(new Error("Process received " + signal));
+    } catch (error) {
+      logger.warn({ err: error }, "Error while closing the WhatsApp socket");
+    }
+    const forceExit = setTimeout(() => process.exit(0), 1500);
+    forceExit.unref();
+  };
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+}
+
 if (typeof makeWASocket !== "function") {
   throw new TypeError("Could not resolve Baileys makeWASocket export.");
 }
@@ -73,6 +95,8 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     syncFullHistory: false,
     generateHighQualityLinkPreview: false
   });
+  activeSocket = sock;
+  registerShutdownHandlers();
 
   sock.ev.on("creds.update", saveCreds);
   // Build the message listener with this socket instance, including after reconnects.
@@ -106,7 +130,8 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     if (connection === "close") {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
-      logger.warn({ statusCode, loggedOut }, "WhatsApp connection closed");
+      logger.warn({ statusCode, loggedOut, shuttingDown: shutdownRequested }, "WhatsApp connection closed");
+      if (shutdownRequested) return;
       if (!loggedOut) {
         setTimeout(() => startWhatsApp({ config, createMessageHandler }).catch(error =>
           logger.error({ err: error }, "Reconnect failed")
