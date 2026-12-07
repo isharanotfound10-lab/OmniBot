@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 import sys
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
