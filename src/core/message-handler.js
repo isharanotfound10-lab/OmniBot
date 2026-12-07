@@ -46,6 +46,12 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       // Interpret downloader selections only when they reply to the matching bot menu.
       const quotedText = getQuotedText(msg);
       if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
+          /Rule34Video\s*[—-]\s*search results/i.test(quotedText)) {
+        text = activePrefix + "r34 reply " + text.trim();
+      } else if (owner && /^\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*$/.test(text.trim()) &&
+          /Rule34Video\s*[—-]\s*filter selection/i.test(quotedText)) {
+        text = activePrefix + "r34 reply " + text.trim();
+      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
           /Hentai2Read\s*[—-]\s*search results/i.test(quotedText)) {
         text = activePrefix + "h2r reply " + text.trim();
       } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
