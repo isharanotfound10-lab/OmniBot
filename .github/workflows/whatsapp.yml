@@ -16,25 +16,47 @@ jobs:
     name: OmniBot WhatsApp session
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    env:
-      AUTH_METHOD: pairing
-      BOT_NUMBER: ${{ secrets.BOT_NUMBER }}
-      OWNER_NUMBER: ${{ secrets.OWNER_NUMBER || secrets.BOT_NUMBER }}
-      PAIRING_PHONE_NUMBER: ${{ secrets.BOT_NUMBER }}
-      PREFIX: "."
-      LOG_LEVEL: info
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check bot settings
-        env:
-          BOT_NUMBER: ${{ secrets.BOT_NUMBER }}
+      - name: Load bot configuration from settings.txt
         shell: bash
         run: |
-          if [[ ! "$BOT_NUMBER" =~ ^[+]?[0-9]{8,15}$ ]]; then
-            echo "::error::Add BOT_NUMBER to Settings > Secrets and variables > Actions using international format."
+          set -euo pipefail
+          BOT_NUMBER=""
+          OWNER_NUMBER=""
+          AUTH_METHOD="pairing"
+          PREFIX="."
+          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
+            key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [[ -z "$key" || "$key" == \\#* ]] && continue
+            case "$key" in
+              BOT_NUMBER) BOT_NUMBER="$value" ;;
+              OWNER_NUMBER) OWNER_NUMBER="$value" ;;
+              AUTH_METHOD) AUTH_METHOD="$value" ;;
+              PREFIX) PREFIX="$value" ;;
+            esac
+          done < settings.txt
+
+          if [[ ! "$BOT_NUMBER" =~ ^[0-9]{8,15}$ ]]; then
+            echo "::error::Set BOT_NUMBER in settings.txt using international format with country code, digits only."
             exit 1
           fi
+          if [[ -z "$OWNER_NUMBER" ]]; then OWNER_NUMBER="$BOT_NUMBER"; fi
+          if [[ ! "$AUTH_METHOD" =~ ^(qr|pairing|both)$ ]]; then
+            echo "::error::AUTH_METHOD in settings.txt must be qr, pairing, or both."
+            exit 1
+          fi
+
+          {
+            echo "BOT_NUMBER=$BOT_NUMBER"
+            echo "PAIRING_PHONE_NUMBER=$BOT_NUMBER"
+            echo "OWNER_NUMBER=$OWNER_NUMBER"
+            echo "AUTH_METHOD=$AUTH_METHOD"
+            echo "PREFIX=$PREFIX"
+            echo "LOG_LEVEL=info"
+          } >> "$GITHUB_ENV"
 
       - name: Check session encryption key
         env:
@@ -42,7 +64,7 @@ jobs:
         shell: bash
         run: |
           if [ "${#SESSION_ENCRYPTION_KEY}" -lt 32 ]; then
-            echo "::error::Add SESSION_ENCRYPTION_KEY in Settings > Secrets and variables > Actions. Use a random value of at least 32 characters."
+            echo "::error::Add SESSION_ENCRYPTION_KEY once in Settings > Secrets and variables > Actions. Generate it with: node scripts/generate-session-key.js"
             exit 1
           fi
 
