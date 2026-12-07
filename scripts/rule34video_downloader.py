@@ -13,9 +13,11 @@ The script re-fetches the video page each time so expiring download tokens are f
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
 import re
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
@@ -160,10 +162,90 @@ def filename_from_response(response: requests.Response, option: dict[str, str]) 
         name += ".mp4"
     return name or f"rule34video_{option['quality']}.mp4"
 
+def download_with_ranges(
+    session: requests.Session,
+    download_url: str,
+    destination: Path,
+    total: int,
+    referer: str,
+    connections: int = 16,
+) -> bool:
+    """Download a large file over 16 HTTP byte ranges; return False if unsupported."""
+    if total <= 10 * 1024 * 1024:
+        return False
+
+    chunk_size = (total + connections - 1) // connections
+    ranges = []
+    for index in range(connections):
+        start = index * chunk_size
+        end = min(total - 1, start + chunk_size - 1)
+        if start <= end:
+            ranges.append((index, start, end))
+
+    def fetch_part(part: tuple[int, int, int], folder: str) -> tuple[int, Path]:
+        index, start, end = part
+        part_session = requests.Session()
+        part_session.headers.update(DOWNLOAD_HEADERS)
+        part_session.cookies.update(session.cookies)
+        headers = {"Referer": referer, "Accept": "*/*", "Range": f"bytes={start}-{end}"}
+        try:
+            with part_session.get(download_url, headers=headers, stream=True,
+                                  timeout=(30, 120), allow_redirects=True) as response:
+                if response.status_code != 206:
+                    raise RuntimeError("Server does not support byte ranges.")
+                if not response.headers.get("Content-Range", "").startswith(f"bytes {start}-{end}/"):
+                    raise RuntimeError("Server returned an invalid byte range.")
+                part_path = Path(folder) / f"part-{index:02d}"
+                written = 0
+                with part_path.open("wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            output.write(chunk)
+                            written += len(chunk)
+                if written != end - start + 1:
+                    raise RuntimeError("A download connection returned an incomplete chunk.")
+                return index, part_path
+        finally:
+            part_session.close()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="r34-ranges-", dir=str(destination.parent)) as folder:
+            completed = 0
+            parts = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=connections) as pool:
+                futures = [pool.submit(fetch_part, item, folder) for item in ranges]
+                for future in concurrent.futures.as_completed(futures):
+                    index, part_path = future.result()
+                    parts.append((index, part_path))
+                    completed += ranges[index][2] - ranges[index][1] + 1
+                    print(f"Downloaded {completed / 1048576:.1f} / {total / 1048576:.1f} MB "
+                          f"({completed * 100 / total:.1f}%)", flush=True)
+            parts.sort(key=lambda item: item[0])
+            with destination.open("wb") as output:
+                for _, part_path in parts:
+                    with part_path.open("rb") as source:
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            output.write(chunk)
+        if destination.stat().st_size != total:
+            destination.unlink(missing_ok=True)
+            return False
+        return True
+    except Exception:
+        destination.unlink(missing_ok=True)
+        return False
+
+
 def download_option(session: requests.Session, page_url: str,
                     option: dict[str, str], output_dir: Path) -> Path:
     headers = dict(DOWNLOAD_HEADERS)
     headers["Referer"] = page_url
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Probe the endpoint first. The URL may redirect to a CDN and the token
+    # must be resolved before issuing parallel byte-range requests.
     with session.get(option["url"], headers=headers, stream=True,
                      timeout=(30, 90), allow_redirects=True) as response:
         response.raise_for_status()
@@ -174,9 +256,16 @@ def download_option(session: requests.Session, page_url: str,
                 "The link may have expired; rerun the script to fetch a fresh one."
             )
         filename = filename_from_response(response, option)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        destination = output_dir / filename
         total = int(response.headers.get("Content-Length", "0") or 0)
+        download_url = response.url
+        destination = output_dir / filename
+        if total > 10 * 1024 * 1024:
+            response.close()
+            if download_with_ranges(session, download_url, destination, total, page_url, connections=16):
+                return destination
+
+        # Small files, unknown lengths, and servers without Range support use
+        # the normal single-connection stream as a safe fallback.
         downloaded = 0
         with destination.open("wb") as file:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
@@ -186,11 +275,11 @@ def download_option(session: requests.Session, page_url: str,
                 downloaded += len(chunk)
                 if total:
                     percent = downloaded * 100 / total
-                    print(f"\rDownloaded {downloaded / 1048576:.1f} / "
+                    print(f"\\rDownloaded {downloaded / 1048576:.1f} / "
                           f"{total / 1048576:.1f} MB ({percent:.1f}%)",
                           end="", flush=True)
                 else:
-                    print(f"\rDownloaded {downloaded / 1048576:.1f} MB",
+                    print(f"\\rDownloaded {downloaded / 1048576:.1f} MB",
                           end="", flush=True)
         print()
     if destination.stat().st_size == 0:
