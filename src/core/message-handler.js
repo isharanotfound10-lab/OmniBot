@@ -47,23 +47,21 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       // Route numeric replies using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
-      const numeric = /^(?:next|\\d+(?:\\+\\d+)*(?:\\s*,\\s*\\d+(?:\\+\\d+)*)*)$/i.test(selection);
+      const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
       if (owner && numeric) {
         const routes = [
-          [/Rule34Video\\s*[—-]\\s*choose a quality/i, "r34dl"],
-          [/Rule34Video\\s*[—-]\\s*(?:search results|filter selection)/i, "r34"],
-          [/Hentai2Read\\s*[—-]\\s*search results/i, "h2r"],
-          [/Hitomi\\.la\\s*[—-]\\s*search results/i, "hitomi"],
-          [/XAnime\\s*[—-]\\s*search results/i, "xanime"],
-          [/XAnime\\s*[—-]\\s*choose an episode/i, "xanimedl"],
-          [/XAnime\\s*[—-]\\s*choose a quality/i, "xanimedl"],
-          [/AllPornComic\\s*[—-]\\s*search results/i, "apc"]
+          [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
+          [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
+          [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
+          [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
+          [/XAnime\s*[—-]\s*search results/i, "xanime"],
+          [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
+          [/AllPornComic\s*[—-]\s*search results/i, "apc"]
         ];
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = activePrefix + route[1] + " reply " + selection;
       }
-      // Keep the quoted menu id available to plugins via msg for session lookup.
-      const quotedMenuId = quotedMessageId(msg);
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
