@@ -1,32 +1,150 @@
 #!/usr/bin/env python3
-"""Extract Rule34Video search results using the site's search-card markup."""
-import argparse,json,re,sys
-from urllib.parse import quote,urljoin,urlparse
+"""Rule34Video search and filter-suggestion client."""
+import argparse
+import json
+import re
+import sys
+from urllib.parse import quote, urlencode, urljoin, urlparse
+
 import requests
 from bs4 import BeautifulSoup
-BASE="https://rule34video.com"
-UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-def clean(v): return re.sub(r"\s+"," ",v or "").strip()
+
+BASE = "https://rule34video.com"
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+ENDPOINTS = {
+    "tag": "/tags_json.php",
+    "category": "/categories_json.php",
+    "artist": "/models_json.php",
+}
+
+
+def clean(value):
+    return re.sub(r"\\s+", " ", value or "").strip()
+
+
+def session():
+    client = requests.Session()
+    client.headers.update({
+        "User-Agent": UA,
+        "Accept": "application/json,text/html, */*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": BASE + "/",
+    })
+    return client
+
+
+def suggestions(kind, query):
+    if kind not in ENDPOINTS:
+        raise ValueError("Unknown filter type.")
+    params = {"q": query}
+    if kind == "tag":
+        params["id"] = "true"
+    response = session().get(BASE + ENDPOINTS[kind], params=params, timeout=(15, 30))
+    response.raise_for_status()
+    payload = response.json()
+    if isinstance(payload, dict):
+        payload = payload.get("items") or payload.get("results") or payload.get("data") or []
+    if not isinstance(payload, list):
+        raise ValueError("Unexpected Rule34Video suggestion response.")
+    items = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        item_id = str(item.get("id", "")).strip()
+        title = clean(str(item.get("title", "")))
+        if not item_id or not title:
+            continue
+        items.append({
+            "id": item_id,
+            "title": title,
+            "total": str(item.get("total", "")),
+            "dir": str(item.get("dir", "")),
+        })
+    return items[:20]
+
+
+def search(query, page, tag_ids, category_ids, model_ids, sort):
+    if not 1 <= page <= 100:
+        raise ValueError("Invalid Rule34Video search page.")
+    if query:
+        url = f"{BASE}/search/{quote(query, safe='')}/"
+    else:
+        url = BASE + "/"
+    params = {}
+    if tag_ids:
+        params["tag_ids"] = "all," + ",".join(tag_ids)
+    if category_ids:
+        params["category_ids"] = "all," + ",".join(category_ids)
+    if model_ids:
+        params["model_ids"] = ",".join(model_ids)
+    if sort and sort != "post_date":
+        params["sort_by"] = sort
+    if page > 1:
+        params["from_videos"] = str(page)
+    response = session().get(url, params=params, timeout=(20, 45))
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    results = []
+    seen = set()
+    for card in soup.select("#custom_list_videos_videos_list_search_items .item.thumb"):
+        link = card.select_one("a.th.js-open-popup[href]") or card.select_one("a[href*='/video/']")
+        if not link:
+            continue
+        href = urljoin(BASE, link.get("href", "").strip())
+        parsed = urlparse(href)
+        if parsed.hostname not in {"rule34video.com", "www.rule34video.com"} or not re.match(r"^/videos?/\\d+", parsed.path) or href in seen:
+            continue
+        img = card.select_one("img.thumb")
+        title = clean(link.get("title") or link.get_text(" ", strip=True) or (img.get("alt") if img else ""))
+        if not title:
+            continue
+        seen.add(href)
+        thumb = (img.get("data-src") or img.get("data-original") or img.get("src") or "") if img else ""
+        time_node = card.select_one(".time")
+        results.append({
+            "title": title,
+            "url": href,
+            "thumbnail": urljoin(BASE, thumb) if thumb else "",
+            "duration": clean(time_node.get_text(" ", strip=True)) if time_node else "",
+        })
+    pages = [int(node["data-page"]) for node in soup.select("nav.fs-ui.fs-pages [data-page]") if str(node.get("data-page", "")).isdigit()]
+    return {
+        "query": query,
+        "page": page,
+        "total_pages": max(pages, default=page),
+        "results": results,
+        "diagnostic": None if results else {
+            "title": clean(soup.title.get_text(" ", strip=True)) if soup.title else "",
+            "body": clean(soup.get_text(" ", strip=True)[:500]),
+        },
+    }
+
+
 def main():
- p=argparse.ArgumentParser();p.add_argument("query");p.add_argument("--page",type=int,default=1);a=p.parse_args()
- q=a.query.strip()
- if not q: raise ValueError("Enter a search query.")
- if not 1<=a.page<=100: raise ValueError("Invalid Rule34Video search page.")
- url=f"{BASE}/search/{quote(q,safe='')}/"+(f"?from_videos={a.page}" if a.page>1 else "")
- s=requests.Session();s.headers.update({"User-Agent":UA,"Accept-Language":"en-US,en;q=0.9"})
- r=s.get(url,timeout=(20,45));r.raise_for_status();soup=BeautifulSoup(r.text,"html.parser")
- results=[];seen=set()
- for card in soup.select("#custom_list_videos_videos_list_search_items .item.thumb"):
-  link=card.select_one("a.th.js-open-popup[href]") or card.select_one("a[href*='/video/']")
-  if not link: continue
-  href=urljoin(BASE,link.get("href","").strip());u=urlparse(href)
-  if u.hostname not in {"rule34video.com","www.rule34video.com"} or not re.match(r"^/videos?/\d+",u.path) or href in seen: continue
-  img=card.select_one("img.thumb");title=clean(link.get("title") or link.get_text(" ",strip=True) or (img.get("alt") if img else ""))
-  if not title: continue
-  seen.add(href);thumb=(img.get("data-src") or img.get("data-original") or img.get("src") or "") if img else ""
-  results.append({"title":title,"url":href,"thumbnail":urljoin(BASE,thumb) if thumb else ""})
- pages=[int(x["data-page"]) for x in soup.select("nav.fs-ui.fs-pages [data-page]") if str(x.get("data-page","")).isdigit()]
- print(json.dumps({"query":q,"page":a.page,"total_pages":max(pages,default=a.page),"results":results,"diagnostic":None if results else {"title":clean(soup.title.get_text(" ",strip=True)) if soup.title else "","body":clean(soup.get_text(" ",strip=True)[:500])}},ensure_ascii=False))
-if __name__=="__main__":
- try:main()
- except Exception as e:print("ERROR: "+str(e),file=sys.stderr);sys.exit(1)
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="mode", required=True)
+    suggest_parser = sub.add_parser("suggest")
+    suggest_parser.add_argument("--kind", choices=ENDPOINTS, required=True)
+    suggest_parser.add_argument("--query", required=True)
+    search_parser = sub.add_parser("search")
+    search_parser.add_argument("--query", default="")
+    search_parser.add_argument("--page", type=int, default=1)
+    search_parser.add_argument("--tag-ids", default="")
+    search_parser.add_argument("--category-ids", default="")
+    search_parser.add_argument("--model-ids", default="")
+    search_parser.add_argument("--sort", default="post_date")
+    args = parser.parse_args()
+    if args.mode == "suggest":
+        result = {"kind": args.kind, "query": args.query, "items": suggestions(args.kind, args.query)}
+    else:
+        split = lambda value: [part for part in value.split(",") if part]
+        result = search(args.query.strip(), args.page, split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort)
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("ERROR: " + str(exc), file=sys.stderr)
+        sys.exit(1)
