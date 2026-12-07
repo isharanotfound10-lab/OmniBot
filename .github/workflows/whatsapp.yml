@@ -5,7 +5,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 concurrency:
   group: omnibot-whatsapp
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p auth_info
-          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --branch main --limit 20 --json databaseId --jq '.[].databaseId')
+          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --branch "$GITHUB_REF_NAME" --limit 20 --json databaseId --jq '.[].databaseId')
           restored=false
           for run_id in "${run_ids[@]}"; do
             restore_dir="$RUNNER_TEMP/omnibot-session"
@@ -141,10 +141,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          timeout --signal=INT --kill-after=45s 350m npm start
+          timeout --signal=INT --kill-after=45s 340m npm start
           status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 130 ]; then
-            echo "Reached the GitHub-hosted runner session checkpoint. Saving the WhatsApp login now."
+            echo "Reached the 5h40m checkpoint. Saving the WhatsApp login before automatic restart."
             exit 0
           fi
           exit "$status"
@@ -163,6 +163,7 @@ jobs:
           node scripts/session-store.js encrypt auth_info "$RUNNER_TEMP/session.enc"
 
       - name: Save encrypted WhatsApp session for the next run
+        id: upload-session
         if: always() && steps.save-session.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
@@ -170,3 +171,13 @@ jobs:
           path: ${{ runner.temp }}/session.enc
           if-no-files-found: error
           retention-days: 90
+
+      - name: Start the next OmniBot run
+        if: success() && steps.upload-session.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Encrypted session uploaded. Queueing the next OmniBot run on ${GITHUB_REF_NAME}."
+          gh workflow run whatsapp.yml --ref "${GITHUB_REF_NAME}"
