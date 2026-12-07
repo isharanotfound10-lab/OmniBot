@@ -31,7 +31,7 @@ jobs:
           BOT_NUMBER: ${{ secrets.BOT_NUMBER }}
         shell: bash
         run: |
-          if [[ ! "$BOT_NUMBER" =~ ^\+?[0-9]{8,15}$ ]]; then
+          if [[ ! "$BOT_NUMBER" =~ ^[+]?[0-9]{8,15}$ ]]; then
             echo "::error::Add BOT_NUMBER to Settings > Secrets and variables > Actions using international format."
             exit 1
           fi
