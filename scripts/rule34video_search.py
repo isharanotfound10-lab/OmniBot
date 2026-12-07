@@ -86,8 +86,18 @@ def search(query, page, tag_ids, category_ids, model_ids, sort):
     soup = BeautifulSoup(response.text, "html.parser")
     results = []
     seen = set()
-    for card in soup.select("#custom_list_videos_videos_list_search_items .item.thumb"):
-        link = card.select_one("a.th.js-open-popup[href]") or card.select_one("a[href*='/video/']")
+    # Search pages and homepage/filter-only pages can wrap video cards in
+    # different containers. Prefer the known search container, then fall back
+    # to the card class across the page.
+    cards = soup.select("#custom_list_videos_videos_list_search_items .item.thumb")
+    if not cards:
+        cards = soup.select(".item.thumb")
+    if not cards:
+        cards = soup.select("[class*='list_videos'] .item")
+    for card in cards:
+        link = (card.select_one("a.th.js-open-popup[href]") or
+                card.select_one("a[href*='/video/']") or
+                card.select_one("a[href*='/videos/']"))
         if not link:
             continue
         href = urljoin(BASE, link.get("href", "").strip())
