@@ -41,11 +41,12 @@ function parseSearchInput(input) {
   const filters = { tag: [], category: [], artist: [] };
   let sort = "post_date";
   const queryParts = [];
-  const token = /(?:^|\s)(tag|category|artist|sort):(?:"([^"]+)"|'([^']+)'|(\S+))/gi;
+  const token = /(?:^|\s)(tag|category|cat|artist|sort):(?:"([^"]+)"|'([^']+)'|(\S+))/gi;
   let last = 0, match;
   while ((match = token.exec(input))) {
     queryParts.push(input.slice(last, match.index));
-    const kind = match[1].toLowerCase();
+    const rawKind = match[1].toLowerCase();
+    const kind = rawKind === "cat" ? "category" : rawKind;
     const value = (match[2] || match[3] || match[4] || "").trim();
     if (kind === "sort") {
       const normalized = value.toLowerCase();
@@ -260,7 +261,7 @@ export default {
       if (!downloader) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
       return downloader.execute({ ...ctx, args: [url], command: "r34dl" });
     }
-    if (!input) return reply("ℹ️ Usage: .r34 <words> [tag:... category:... artist:... sort:newest|views|rating|longest|random]");
+    if (!input) return reply("ℹ️ Usage: .r34 <words> [tag:... category:.../cat:... artist:... sort:newest|views|rating|longest|random]");
     if (active.has(key)) return reply("⏳ A Rule34Video search is already running for you.");
     active.add(key);
     try {
