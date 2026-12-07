@@ -1,7 +1,6 @@
 import { isOwner } from "./permissions.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { quotedMessageId } from "./reply-session.js";
 
 async function getSettings(dataDir) {
   try { return JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")); }
