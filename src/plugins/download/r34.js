@@ -240,8 +240,7 @@ export default {
   category: "download",
   description: "Search Rule34Video with tag, category and artist filters",
   async execute(ctx) {
-    const { args, reply, sock, chat, senderJid, sender, isOwner, plugins, config } = ctx;
-    if (!isOwner) return reply("🔒 This command is owner-only while being tested.");
+    const { args, reply, sock, chat, senderJid, sender, plugins, config } = ctx;
     const key = chat + ":" + (senderJid || sender);
     const input = args.join(" ").trim();
     const current = pending.get(key);

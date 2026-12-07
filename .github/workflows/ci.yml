@@ -1,7 +1,7 @@
 name: OmniBot CI
 on:
   push:
-    branches: [main, "feature/**", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search"]
+    branches: [main, "feature/**", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search", "Production-Session"]
   pull_request:
   workflow_dispatch:
 permissions:

@@ -1,0 +1,172 @@
+name: OmniBot WhatsApp
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: omnibot-whatsapp
+  cancel-in-progress: false
+
+jobs:
+  whatsapp:
+    name: OmniBot WhatsApp session
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load bot configuration from settings.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOT_NUMBER=""
+          OWNER_NUMBER=""
+          AUTH_METHOD="pairing"
+          PREFIX="."
+          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
+            key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [[ -z "$key" || "$key" == \\#* ]] && continue
+            case "$key" in
+              BOT_NUMBER) BOT_NUMBER="$value" ;;
+              OWNER_NUMBER) OWNER_NUMBER="$value" ;;
+              AUTH_METHOD) AUTH_METHOD="$value" ;;
+              PREFIX) PREFIX="$value" ;;
+            esac
+          done < settings.txt
+
+          if [[ ! "$BOT_NUMBER" =~ ^[0-9]{8,15}$ ]]; then
+            echo "::error::Set BOT_NUMBER in settings.txt using international format with country code, digits only."
+            exit 1
+          fi
+          if [[ -z "$OWNER_NUMBER" ]]; then OWNER_NUMBER="$BOT_NUMBER"; fi
+          if [[ ! "$AUTH_METHOD" =~ ^(qr|pairing|both)$ ]]; then
+            echo "::error::AUTH_METHOD in settings.txt must be qr, pairing, or both."
+            exit 1
+          fi
+
+          {
+            echo "BOT_NUMBER=$BOT_NUMBER"
+            echo "PAIRING_PHONE_NUMBER=$BOT_NUMBER"
+            echo "OWNER_NUMBER=$OWNER_NUMBER"
+            echo "AUTH_METHOD=$AUTH_METHOD"
+            echo "PREFIX=$PREFIX"
+            echo "LOG_LEVEL=info"
+          } >> "$GITHUB_ENV"
+
+      - name: Check session encryption key
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          if [ "${#SESSION_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo "::error::Add SESSION_ENCRYPTION_KEY once in Settings > Secrets and variables > Actions. Generate it with: node scripts/generate-session-key.js"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install bot dependencies
+        run: |
+          npm install --no-audit --no-fund
+          python -m pip install -r requirements-download.txt
+
+      - name: Restore the latest encrypted WhatsApp session
+        id: restore-session
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p auth_info
+          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --branch main --limit 20 --json databaseId --jq '.[].databaseId')
+          restored=false
+          for run_id in "${run_ids[@]}"; do
+            restore_dir="$RUNNER_TEMP/omnibot-session"
+            rm -rf "$restore_dir"
+            mkdir -p "$restore_dir"
+            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1; then
+              if [ -f "$restore_dir/session.enc" ]; then
+                node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
+                echo "Restored the saved WhatsApp login."
+                restored=true
+                break
+              fi
+            fi
+          done
+          if [ "$restored" = false ]; then
+            echo "No saved session was found. The first run will request a WhatsApp pairing code."
+          fi
+
+      - name: Restore bundled Playwright and Chromium
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/ms-playwright" /tmp/playwright-bundle
+          if gh release download playwright-chromium-v1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "playwright-chromium-linux-x64.zip" \
+            --dir /tmp/playwright-bundle; then
+            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
+            python -m pip install --no-index --find-links=/tmp/playwright-bundle/wheels -r requirements-browser.txt
+            cp -a /tmp/playwright-bundle/ms-playwright/. "$HOME/.cache/ms-playwright/"
+            echo "Restored the pinned Playwright package and Chromium browser from GitHub Release."
+          else
+            echo "::warning::The browser bundle is not available; installing Playwright and Chromium normally for this run."
+            python -m pip install -r requirements-browser.txt
+            python -m playwright install chromium --only-shell
+          fi
+
+          if ! python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()' ; then
+            echo "::warning::Chromium needs system libraries; installing Playwright's Linux dependencies."
+            python -m playwright install-deps chromium
+            python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
+          fi
+
+      - name: Run OmniBot
+        id: start-bot
+        shell: bash
+        run: |
+          set +e
+          timeout --signal=INT --kill-after=45s 350m npm start
+          status=$?
+          if [ "$status" -eq 124 ] || [ "$status" -eq 130 ]; then
+            echo "Reached the GitHub-hosted runner session checkpoint. Saving the WhatsApp login now."
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Encrypt WhatsApp session
+        id: save-session
+        if: always() && steps.restore-session.outcome == 'success'
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          if ! find auth_info -type f -print -quit | grep -q .; then
+            echo "::warning::No WhatsApp auth files were found; no session artifact will be saved."
+            exit 1
+          fi
+          node scripts/session-store.js encrypt auth_info "$RUNNER_TEMP/session.enc"
+
+      - name: Save encrypted WhatsApp session for the next run
+        if: always() && steps.save-session.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnibot-session
+          path: ${{ runner.temp }}/session.enc
+          if-no-files-found: error
+          retention-days: 90

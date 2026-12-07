@@ -1,0 +1,90 @@
+name: Generate Session Encryption Key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-key:
+    name: Generate and store the session key
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Generate key and save it directly to GitHub Secrets
+        env:
+          GH_TOKEN: ${{ secrets.SESSION_KEY_SETUP_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::Add a temporary repository secret named SESSION_KEY_SETUP_TOKEN first. It must contain a fine-grained PAT with Actions: Read and write access to this repository."
+            exit 1
+          fi
+
+          python -m pip install --quiet pynacl
+
+          python <<'PY'
+          import base64
+          import json
+          import os
+          import secrets
+          import urllib.error
+          import urllib.request
+
+          repository = os.environ["GH_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          api = f"https://api.github.com/repos/{repository}"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+          }
+
+          def request(url, method="GET", payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  body = response.read()
+                  return json.loads(body) if body else None
+
+          try:
+              # Never rotate an existing key: doing so would make the saved session unreadable.
+              existing = request(f"{api}/actions/secrets?per_page=100")
+              if any(item["name"] == "SESSION_ENCRYPTION_KEY" for item in existing.get("secrets", [])):
+                  print("SESSION_ENCRYPTION_KEY already exists; leaving it unchanged.")
+              else:
+                  from nacl.public import PublicKey, SealedBox
+
+                  public_key = request(f"{api}/actions/secrets/public-key")
+                  key = secrets.token_hex(32)
+                  encrypted = SealedBox(
+                      PublicKey(base64.b64decode(public_key["key"]))
+                  ).encrypt(key.encode("utf-8"))
+
+                  request(
+                      f"{api}/actions/secrets/SESSION_ENCRYPTION_KEY",
+                      method="PUT",
+                      payload={
+                          "encrypted_value": base64.b64encode(encrypted).decode("ascii"),
+                          "key_id": public_key["key_id"],
+                      },
+                  )
+                  # Deliberately never print or otherwise expose the plaintext key.
+                  print("Created SESSION_ENCRYPTION_KEY and stored it directly in GitHub Secrets.")
+
+              # Remove the temporary credential after the secret operation.
+              request(
+                  f"{api}/actions/secrets/SESSION_KEY_SETUP_TOKEN",
+                  method="DELETE",
+              )
+              print("Removed the temporary SESSION_KEY_SETUP_TOKEN repository secret.")
+          except urllib.error.HTTPError as error:
+              print(f"::error::GitHub API request failed (HTTP {error.code}). Check the PAT permissions and repository access.")
+              raise
+          PY

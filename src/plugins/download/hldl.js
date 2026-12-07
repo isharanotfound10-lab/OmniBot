@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/hitomi_downloader.py", import.meta.url));
-const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 2_000_000_000;
 
 function extractUrl(input) {
   const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
@@ -51,7 +51,6 @@ export default {
   category: "download",
   description: "Download a Hitomi.la gallery as a ZIP and send it to WhatsApp",
   async execute({ args, reply, sock, chat, msg, config, isOwner }) {
-    if (!isOwner) return reply("🔒 This download command is owner-only while being tested.");
     const url = extractUrl(args.join(" ").trim());
     let parsed;
     try { parsed = new URL(url); } catch {
@@ -84,10 +83,8 @@ export default {
       if (!zipName) throw new Error("Downloader finished without producing a ZIP archive.");
       const zipPath = path.join(workDir, zipName);
       const info = await stat(zipPath);
-      const configuredLimit = Number(config.maxDownloadMb || 100) * 1024 * 1024;
-      const maxBytes = Math.min(configuredLimit, MAX_ARCHIVE_BYTES);
-      if (!info.size || info.size > maxBytes) {
-        throw new Error(`ZIP is empty or exceeds the configured ${Math.floor(maxBytes / 1024 / 1024)} MB upload limit.`);
+      if (!info.size || info.size > MAX_ARCHIVE_BYTES) {
+        throw new Error("ZIP is empty or exceeds WhatsApp document size limits.");
       }
 
       await editStatus(sock, chat, statusKey,

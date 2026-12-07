@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/xanime_downloader.py", import.meta.url));
-const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 2_000_000_000;
 const PENDING_TTL = 20 * 60 * 1000;
 const pending = new Map();
 const active = new Set();
@@ -91,7 +91,6 @@ export default {
   description: "Download one or all XAnime episode videos and send them to WhatsApp",
 
   async execute({ args, reply, sock, chat, msg, config, isOwner, senderJid, sender }) {
-    if (!isOwner) return reply("🔒 This download command is owner-only while being tested.");
 
     const input = args.join(" ").trim();
     const key = selectionKey(chat, senderJid, sender);
@@ -255,7 +254,7 @@ export default {
         }
         const info = await stat(filePath);
         if (!info.size || info.size > MAX_VIDEO_BYTES) {
-          throw new Error(label + ": video is empty or exceeds the 500 MB upload limit.");
+          throw new Error(label + ": video is empty or exceeds WhatsApp document size limits.");
         }
 
         await editStatus(sock, chat, promptKey,

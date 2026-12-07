@@ -81,8 +81,7 @@ export default {
   category: "download",
   description: "Search Hitomi.la galleries and download a selected result",
   async execute(context) {
-    const { args, reply, sock, chat, senderJid, sender, isOwner, plugins, config } = context;
-    if (!isOwner) return reply("🔒 This command is owner-only while being tested.");
+    const { args, reply, sock, chat, senderJid, sender, plugins, config } = context;
 
     const key = keyFor(chat, senderJid, sender);
     const input = args.join(" ").trim();

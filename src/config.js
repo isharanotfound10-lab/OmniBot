@@ -22,7 +22,6 @@ export const config = Object.freeze({
   dataDir: path.resolve(process.env.DATA_DIR || "data"),
   tempDir: path.resolve(process.env.TEMP_DIR || "temp"),
   logLevel: process.env.LOG_LEVEL || "info",
-  maxDownloadMb: number(process.env.MAX_DOWNLOAD_MB, 100),
   commandCooldownMs: number(process.env.COMMAND_COOLDOWN_MS, 1500)
 });
 
