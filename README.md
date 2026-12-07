@@ -18,7 +18,7 @@ After forking the repository:
 The bot number and normal configuration live in `settings.txt`; the encryption key stays in GitHub Secrets. Never put the encryption key in `settings.txt` or commit it to the repository.
 ### Persistent WhatsApp login
 
-After the bot stops at its scheduled runner checkpoint, the workflow encrypts the Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as a GitHub Actions artifact. On the next run, it downloads and decrypts the latest saved artifact automatically.
+At **5 hours 40 minutes**, the workflow sends OmniBot a graceful interrupt, encrypts the Baileys `auth_info/` directory using AES-256-GCM, and uploads only the encrypted archive as a GitHub Actions artifact. Only after that upload succeeds does it automatically queue the next `OmniBot WhatsApp` workflow run. The next run downloads and decrypts the latest saved artifact automatically. This creates a continuous restart cycle without requiring you to manually cancel or restart the workflow.
 
 - Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
@@ -27,7 +27,7 @@ After the bot stops at its scheduled runner checkpoint, the workflow encrypts th
 
 ### GitHub-hosted runner limit
 
-GitHub-hosted jobs cannot run forever; the platform's maximum job duration is six hours. OmniBot now runs for about **5 hours 50 minutes**, then shuts down cleanly and saves the encrypted session before the runner limit. Start the workflow again to continue. You should not need to link WhatsApp again.
+GitHub-hosted jobs cannot run forever; the platform's maximum job duration is six hours. OmniBot now runs for about **5 hours 40 minutes**, then shuts down cleanly, saves the encrypted session, and queues its next run automatically. You should not need to manually restart it or link WhatsApp again.
 
 This is not 24/7 hosting: the bot is offline between workflow runs. Continuous operation requires an always-on host or a self-hosted runner.
 
