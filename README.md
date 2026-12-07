@@ -9,10 +9,11 @@ A modular WhatsApp bot built with Baileys, with search/download plugins, QR and 
 After forking the repository:
 
 1. Open `settings.txt` and replace `YOUR_NUMBER` with your WhatsApp number in international format (country code plus digits, no plus sign or spaces). Optionally set `OWNER_NUMBER`; if left blank, the bot number is the owner.
-2. Create a **fine-grained personal access token** for this fork. Give it access to this repository only and **Actions: Read and write** permission. Add it under **Settings → Secrets and variables → Actions** as a repository secret named `SESSION_KEY_SETUP_TOKEN`.
-3. Run **Actions → Generate Session Encryption Key → Run workflow**. It generates a random 256-bit key, encrypts it for GitHub, stores it directly as `SESSION_ENCRYPTION_KEY`, and then deletes the temporary `SESSION_KEY_SETUP_TOKEN`. The key itself is never printed in the workflow log. This is a one-time setup workflow; it does not rotate an existing key.
-4. Run **Actions → OmniBot WhatsApp → Run workflow**.
-5. On the first run, enter the pairing code shown in the Actions log in WhatsApp → Linked devices → Link with phone number.
+2. Create a **fine-grained personal access token** from **GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens**. Select this fork only and grant **Actions: Read and write** permission.
+3. In this fork, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `SESSION_KEY_SETUP_TOKEN` and paste the token.
+4. Run **Actions → Generate Session Encryption Key → Run workflow**. It generates a random 256-bit key, encrypts it for GitHub, stores it directly as `SESSION_ENCRYPTION_KEY`, and deletes the temporary `SESSION_KEY_SETUP_TOKEN` repository secret. The key itself is never printed in the workflow log. This is a one-time setup workflow; it does not rotate an existing key. Revoke the fine-grained token from your GitHub account settings after the workflow succeeds.
+5. Run **Actions → OmniBot WhatsApp → Run workflow**.
+6. On the first run, enter the pairing code shown in the Actions log in WhatsApp → Linked devices → Link with phone number.
 
 The bot number and normal configuration live in `settings.txt`; the encryption key stays in GitHub Secrets. Never put the encryption key in `settings.txt` or commit it to the repository.
 ### Persistent WhatsApp login
