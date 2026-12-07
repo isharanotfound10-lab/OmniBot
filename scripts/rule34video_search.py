@@ -4,7 +4,10 @@ import argparse
 import json
 import re
 import sys
+from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
+
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 import requests
 from bs4 import BeautifulSoup
@@ -63,7 +66,48 @@ def suggestions(kind, query):
     return items[:20]
 
 
-def search(query, page, tag_ids, category_ids, model_ids, sort):
+def capture_results_element(url, screenshot_path):
+    """Capture only Rule34Video's actual video-results grid."""
+    screenshot = Path(screenshot_path).expanduser().resolve()
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    selector = "#custom_list_videos_videos_list_search_items"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 1200}, device_scale_factor=1, user_agent=UA)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            try:
+                page.wait_for_selector(selector, state="attached", timeout=30000)
+            except PlaywrightTimeoutError as exc:
+                raise RuntimeError("Rule34Video video-results element " + selector + " was not found for the screenshot.") from exc
+            element = page.locator(selector)
+            page.evaluate("""async (selector) => {
+              const root = document.querySelector(selector);
+              if (!root) return;
+              root.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
+              const images = [...root.querySelectorAll('img')];
+              for (const img of images) {
+                img.scrollIntoView({block: 'center'});
+                await Promise.race([
+                  new Promise(resolve => {
+                    if (img.complete) return resolve();
+                    img.addEventListener('load', resolve, {once: true});
+                    img.addEventListener('error', resolve, {once: true});
+                  }),
+                  new Promise(resolve => setTimeout(resolve, 2500))
+                ]);
+              }
+              window.scrollTo(0, 0);
+              await new Promise(resolve => setTimeout(resolve, 400));
+            }""", selector)
+            element.screenshot(path=str(screenshot), animations="disabled", timeout=30000)
+        finally:
+            browser.close()
+    return str(screenshot)
+
+
+def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=None):
     if not 1 <= page <= 100:
         raise ValueError("Invalid Rule34Video search page.")
     if query:
@@ -118,11 +162,15 @@ def search(query, page, tag_ids, category_ids, model_ids, sort):
             "duration": clean(time_node.get_text(" ", strip=True)) if time_node else "",
         })
     pages = [int(node["data-page"]) for node in soup.select("nav.fs-ui.fs-pages [data-page]") if str(node.get("data-page", "")).isdigit()]
+    screenshot = None
+    if results and screenshot_path:
+        screenshot = capture_results_element(response.url, screenshot_path)
     return {
         "query": query,
         "page": page,
         "total_pages": max(pages, default=page),
         "results": results,
+        "screenshot": screenshot,
         "diagnostic": None if results else {
             "title": clean(soup.title.get_text(" ", strip=True)) if soup.title else "",
             "body": clean(soup.get_text(" ", strip=True)[:500]),
@@ -143,12 +191,13 @@ def main():
     search_parser.add_argument("--category-ids", default="")
     search_parser.add_argument("--model-ids", default="")
     search_parser.add_argument("--sort", default="post_date")
+    search_parser.add_argument("--screenshot")
     args = parser.parse_args()
     if args.mode == "suggest":
         result = {"kind": args.kind, "query": args.query, "items": suggestions(args.kind, args.query)}
     else:
         split = lambda value: [part for part in value.split(",") if part]
-        result = search(args.query.strip(), args.page, split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort)
+        result = search(args.query.strip(), args.page, split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort, args.screenshot)
     print(json.dumps(result, ensure_ascii=False))
 
 
