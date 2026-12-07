@@ -244,8 +244,7 @@ def download_option(session: requests.Session, page_url: str,
     headers["Referer"] = page_url
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Probe the endpoint first. The URL may redirect to a CDN and the token
-    # must be resolved before issuing parallel byte-range requests.
+    # Resolve redirects and inspect the response before attempting ranges.
     with session.get(option["url"], headers=headers, stream=True,
                      timeout=(30, 90), allow_redirects=True) as response:
         response.raise_for_status()
@@ -258,15 +257,18 @@ def download_option(session: requests.Session, page_url: str,
         filename = filename_from_response(response, option)
         total = int(response.headers.get("Content-Length", "0") or 0)
         download_url = response.url
-        destination = output_dir / filename
-        if total > 10 * 1024 * 1024:
-            response.close()
-            if download_with_ranges(session, download_url, destination, total, page_url, connections=16):
-                return destination
 
-        # Small files, unknown lengths, and servers without Range support use
-        # the normal single-connection stream as a safe fallback.
-        downloaded = 0
+    destination = output_dir / filename
+    if total > 10 * 1024 * 1024:
+        if download_with_ranges(session, download_url, destination, total, page_url, connections=16):
+            return destination
+
+    # Small files, unknown lengths, and servers without Range support use
+    # a fresh single-connection request as a safe fallback.
+    downloaded = 0
+    with session.get(download_url, headers=headers, stream=True,
+                     timeout=(30, 120), allow_redirects=True) as response:
+        response.raise_for_status()
         with destination.open("wb") as file:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
@@ -281,7 +283,7 @@ def download_option(session: requests.Session, page_url: str,
                 else:
                     print(f"\\rDownloaded {downloaded / 1048576:.1f} MB",
                           end="", flush=True)
-        print()
+    print()
     if destination.stat().st_size == 0:
         destination.unlink(missing_ok=True)
         raise RuntimeError("The server returned an empty file.")
