@@ -19,7 +19,7 @@ ENDPOINTS = {
 
 
 def clean(value):
-    return re.sub(r"\\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
 def session():
@@ -92,7 +92,7 @@ def search(query, page, tag_ids, category_ids, model_ids, sort):
             continue
         href = urljoin(BASE, link.get("href", "").strip())
         parsed = urlparse(href)
-        if parsed.hostname not in {"rule34video.com", "www.rule34video.com"} or not re.match(r"^/videos?/\\d+", parsed.path) or href in seen:
+        if parsed.hostname not in {"rule34video.com", "www.rule34video.com"} or not re.match(r"^/videos?/\d+", parsed.path) or href in seen:
             continue
         img = card.select_one("img.thumb")
         title = clean(link.get("title") or link.get_text(" ", strip=True) or (img.get("alt") if img else ""))
