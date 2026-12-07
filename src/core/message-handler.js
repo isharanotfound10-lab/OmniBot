@@ -44,11 +44,12 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const settings = await getSettings(config.dataDir);
       const activePrefix = settings.prefix || config.prefix;
 
-      // Route numeric replies using the exact quoted menu, not the latest search.
+      // Route selections using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
       const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
-      if (owner && numeric) {
+      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
+      if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
           [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
           [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
@@ -56,8 +57,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
-          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
-          [/AllPornComic\s*[—-]\s*search results/i, "apc"]
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
         ];
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = activePrefix + route[1] + " reply " + selection;
