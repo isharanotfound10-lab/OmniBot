@@ -48,7 +48,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       if (owner && /^(?:next|\\d+)$/i.test(text.trim()) &&
           /Rule34Video\\s*[—-]\\s*search results/i.test(quotedText)) {
         text = activePrefix + "r34 reply " + text.trim();
-      } else if (owner && /^\\d+(?:\\s*,\\s*\\d+(?:\\+\\d+)*)+$/.test(text.trim()) &&
+      } else if (owner && /^\\d+(?:\\+\\d+)*(?:\\s*,\\s*\\d+(?:\\+\\d+)*)*$/.test(text.trim()) &&
           /Rule34Video\\s*[—-]\\s*filter selection/i.test(quotedText)) {
         text = activePrefix + "r34 reply " + text.trim();
       } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
