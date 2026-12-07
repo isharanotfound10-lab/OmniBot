@@ -1,6 +1,6 @@
 # Fork setup: edit this file with your own WhatsApp number.
 # Use international format with country code, digits only (no + or spaces).
-BOT_NUMBER=+94761053433
+BOT_NUMBER=YOUR_NUMBER
 OWNER_NUMBER=
 AUTH_METHOD=pairing
 PREFIX=.
