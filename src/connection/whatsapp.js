@@ -152,6 +152,7 @@ export async function startWhatsApp({ config, createMessageHandler }) {
       if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
         try {
           await writeFile(process.env.OMNIBOT_SESSION_VALID_MARKER, new Date().toISOString(), { mode: 0o600 });
+          if (process.env.OMNIBOT_SESSION_INVALID_MARKER) await rm(process.env.OMNIBOT_SESSION_INVALID_MARKER, { force: true });
           logger.info("Session marked valid for encrypted backup.");
         } catch (error) {
           logger.error({ err: error }, "Could not mark the connected session as valid");
@@ -172,6 +173,9 @@ export async function startWhatsApp({ config, createMessageHandler }) {
         try {
           if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
             await rm(process.env.OMNIBOT_SESSION_VALID_MARKER, { force: true });
+          }
+          if (process.env.OMNIBOT_SESSION_INVALID_MARKER) {
+            await writeFile(process.env.OMNIBOT_SESSION_INVALID_MARKER, new Date().toISOString(), { mode: 0o600 });
           }
           await rm(config.sessionDir, { recursive: true, force: true });
         } catch (error) {
