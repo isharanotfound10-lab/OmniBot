@@ -17,7 +17,7 @@ export const config = Object.freeze({
   prefix: process.env.PREFIX || ".",
   authMethod: (process.env.AUTH_METHOD || "both").toLowerCase(),
   pairingPhoneNumber: (process.env.PAIRING_PHONE_NUMBER || botNumber).replace(/\D/g, ""),
-  ownerNumber: (process.env.OWNER_NUMBER || botNumber).replace(/\D/g, ""),
+  ownerNumbers: [...new Set([botNumber, ...(process.env.OWNER_NUMBER || "").split(",").map(value => value.replace(/\D/g, "")).filter(Boolean)])],
   sessionDir: path.resolve(process.env.SESSION_DIR || "auth_info"),
   dataDir: path.resolve(process.env.DATA_DIR || "data"),
   tempDir: path.resolve(process.env.TEMP_DIR || "temp"),
@@ -32,6 +32,6 @@ if (!["qr", "pairing", "both"].includes(config.authMethod)) {
 if (config.authMethod === "pairing" && !config.pairingPhoneNumber) {
   throw new Error("BOT_NUMBER (or PAIRING_PHONE_NUMBER) is required for pairing-code authentication.");
 }
-if (!config.ownerNumber) {
-  throw new Error("BOT_NUMBER (or OWNER_NUMBER) is required to configure the bot owner.");
+if (!config.ownerNumbers.length) {
+  throw new Error("BOT_NUMBER is required to configure the bot owner.");
 }
