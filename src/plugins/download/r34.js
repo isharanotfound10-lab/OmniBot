@@ -15,6 +15,24 @@ const SORTS = {
   random: "pseudo_rand",
 };
 
+function quotedStateKey(baseKey, msg) {
+  const context = Object.values(msg?.message || {}).find(part => part?.contextInfo?.stanzaId)?.contextInfo;
+  return context?.stanzaId ? `${baseKey}:${context.stanzaId}` : null;
+}
+
+function storePending(baseKey, promptKey, state) {
+  const stateKey = promptKey?.id ? `${baseKey}:${promptKey.id}` : baseKey;
+  pending.set(stateKey, state);
+  pending.set(baseKey, state);
+  return stateKey;
+}
+
+function clearPending(baseKey, stateKey, state) {
+  pending.delete(stateKey);
+  const latest = pending.get(baseKey);
+  if (latest === state || latest?.promptKey?.id === state?.promptKey?.id) pending.delete(baseKey);
+}
+
 function runPython(args) {
   return new Promise((resolve, reject) => {
     const child = spawn("python3", [scriptPath, ...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -135,7 +153,7 @@ function parseSelections(answer, groups) {
   return selected;
 }
 
-async function executeSearch(ctx, state, promptKey) {
+async function executeSearch(ctx, state, promptKey, sourceStateKey) {
   const { sock, chat, reply, msg, config } = ctx;
   const workDir = await mkdtemp(path.join(config.tempDir, "r34-search-"));
   try {
@@ -154,33 +172,34 @@ async function executeSearch(ctx, state, promptKey) {
     if (!data.results?.length) {
       const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
       await sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: promptKey });
-      pending.delete(state.key);
+      clearPending(state.key, sourceStateKey, state);
       return;
     }
     const menu = buildResultsMenu(data.results, data.page, data.total_pages);
     const screenshot = await readFile(data.screenshot || screenshotPath);
     const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
     await deleteMessage(sock, chat, promptKey);
-    pending.set(state.key, {
+    clearPending(state.key, sourceStateKey, state);
+    storePending(state.key, image?.key, {
       mode: "results", key: state.key, query: state.query, page: data.page,
       totalPages: data.total_pages, results: data.results, chunks: menu.chunks,
       chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: state.selected, sort: state.sort,
     });
   } catch (error) {
     await sock.sendMessage(chat, { text: "❌ Rule34Video search failed.\n" + String(error.message || error).slice(0, 500), edit: promptKey });
-    pending.delete(state.key);
+    clearPending(state.key, sourceStateKey, state);
   }
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
 }
 
-async function handleReply(ctx, key, current, answer) {
+async function handleReply(ctx, stateKey, current, answer) {
   const { sock, chat, reply, msg, plugins } = ctx;
   if (current.mode === "filters") {
     const selected = parseSelections(answer, current.groups);
     if (!selected) return reply("❌ Please reply with one selection per section, like 2,2,1. Use 0 to skip a section or + for multiple choices.");
-    return executeSearch(ctx, { ...current, selected }, current.promptKey);
+    return executeSearch(ctx, { ...current, selected }, current.promptKey, stateKey);
   }
 
   const chunkIndex = current.chunkIndex || 0;
@@ -192,13 +211,14 @@ async function handleReply(ctx, key, current, answer) {
     await deleteMessage(sock, chat, msg?.key);
     const image = await sock.sendMessage(chat, { image: current.screenshot, caption: menu.caption });
     await deleteMessage(sock, chat, current.promptKey);
-    pending.set(key, { ...current, promptKey: image?.key, chunkIndex: chunkIndex + 1, createdAt: Date.now() });
+    clearPending(current.key, stateKey, current);
+    storePending(current.key, image?.key, { ...current, promptKey: image?.key, chunkIndex: chunkIndex + 1, createdAt: Date.now() });
     return;
   }
   if ((answer === "next" || answer === String(nextNumber)) &&
       chunkIndex === (current.chunks?.length || 1) - 1 && current.page < current.totalPages) {
-    if (active.has(key)) return reply("⏳ Your next Rule34Video page is already loading.");
-    active.add(key);
+    if (active.has(current.key)) return reply("⏳ Your next Rule34Video page is already loading.");
+    active.add(current.key);
     const workDir = await mkdtemp(path.join(ctx.config.tempDir, "r34-search-"));
     try {
       const screenshotPath = path.join(workDir, "r34-results.png");
@@ -216,18 +236,20 @@ async function handleReply(ctx, key, current, answer) {
       await deleteMessage(sock, chat, msg?.key);
       const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
       await deleteMessage(sock, chat, current.promptKey);
-      pending.set(key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now() });
+      clearPending(current.key, stateKey, current);
+      storePending(current.key, image?.key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now() });
     } catch (error) {
       await reply("❌ Could not load the next Rule34Video page.\n" + String(error.message || error).slice(0, 400));
     } finally {
       await rm(workDir, { recursive: true, force: true });
-      active.delete(key);
+      active.delete(current.key);
     }
     return;
   }
   if (!/^\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
   const index = Number(answer) - 1;
   if (index < 0 || index >= current.results.length) return reply("❌ Choose a video from 1 to " + current.results.length + ".");
+  clearPending(current.key, stateKey, current);
   await deleteMessage(sock, chat, msg?.key);
   const downloader = plugins?.find(plugin => plugin.name === "r34dl");
   if (!downloader) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
@@ -243,15 +265,17 @@ export default {
     const { args, reply, sock, chat, senderJid, sender, plugins, config } = ctx;
     const key = chat + ":" + (senderJid || sender);
     const input = args.join(" ").trim();
-    const current = pending.get(key);
+    const quotedKey = quotedStateKey(key, ctx.msg);
+    const stateKey = quotedKey || key;
+    const current = pending.get(stateKey);
 
     if (args[0]?.toLowerCase() === "reply") {
       if (!current || Date.now() - current.createdAt > TTL) {
-        pending.delete(key);
+        if (current) clearPending(key, stateKey, current);
         return reply("⌛ That Rule34Video selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
-      return handleReply(ctx, key, current, answer);
+      return handleReply(ctx, stateKey, current, answer);
     }
 
     const url = extractUrl(input);
@@ -284,7 +308,7 @@ export default {
         const screenshot = await readFile(data.screenshot || screenshotPath);
         const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
         await deleteMessage(sock, chat, status?.key);
-        pending.set(key, { mode: "results", key, query: parsed.query, page: 1, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort });
+        storePending(key, image?.key, { mode: "results", key, query: parsed.query, page: 1, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort });
         return;
         } finally {
           await rm(workDir, { recursive: true, force: true });
@@ -302,7 +326,7 @@ export default {
       const prompt = buildFilterMenu(parsed.query, groups, parsed.sort);
       const sent = await sock.sendMessage(chat, { text: prompt });
       await deleteMessage(sock, chat, status?.key);
-      pending.set(key, {
+      storePending(key, sent?.key, {
         mode: "filters", key, query: parsed.query, groups, sort: parsed.sort,
         promptKey: sent?.key, createdAt: Date.now(), page: 1,
       });
