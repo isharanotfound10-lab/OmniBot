@@ -18,10 +18,11 @@ function getQuotedText(message) {
   return quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.videoMessage?.caption || quoted?.documentMessage?.caption || "";
 }
 
-function matchesOwnerNumber(jid, ownerNumber) {
-  if (!jid || !ownerNumber) return false;
+function matchesOwnerNumber(jid, ownerNumbers) {
+  if (!jid || !ownerNumbers) return false;
   const number = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
-  return number === String(ownerNumber).replace(/\D/g, "");
+  const owners = Array.isArray(ownerNumbers) ? ownerNumbers : [ownerNumbers];
+  return owners.some(owner => number === String(owner || "").replace(/\D/g, ""));
 }
 
 export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger }) {
@@ -33,10 +34,10 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
       const owner = Boolean(msg.key?.fromMe) ||
-        isOwner(sender, config.ownerNumber) ||
-        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.id, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.lid, config.ownerNumber);
+        isOwner(sender, config.ownerNumbers) ||
+        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.id, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.lid, config.ownerNumbers);
       if (msg.key?.fromMe && !owner) continue;
 
       let text = getText(msg);
