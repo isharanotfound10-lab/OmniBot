@@ -99,10 +99,9 @@ jobs:
           include='[]'
           for index in "${selected[@]}"; do
             number="${numbers[$((index - 1))]}"
-            # Each bot account is always its own owner.
-            owner="$number"
-            row="$(jq -cn --arg index "$index" --arg number "$number" --arg owner "$owner" \
-              '{index: ($index|tonumber), number: $number, owner: $owner}')"
+            # Each bot account is automatically an owner; OWNER_NUMBER is shared.
+            row="$(jq -cn --arg index "$index" --arg number "$number" --arg sharedOwner "$OWNER_NUMBER" \
+              '{index: ($index|tonumber), number: $number, sharedOwner: $sharedOwner}')"
             include="$(jq -cn --argjson current "$include" --argjson row "$row" '$current + [$row]')"
           done
 
