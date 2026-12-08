@@ -33,10 +33,10 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
       const owner = Boolean(msg.key?.fromMe) ||
-        isOwner(sender, config.ownerNumber) ||
-        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.id, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.lid, config.ownerNumber);
+        isOwner(sender, config.ownerNumbers) ||
+        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.id, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.lid, config.ownerNumbers);
       if (msg.key?.fromMe && !owner) continue;
 
       let text = getText(msg);
