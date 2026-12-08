@@ -115,7 +115,10 @@ jobs:
             mkdir -p "$restore_dir"
             if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1 && [ -f "$restore_dir/session.enc" ]; then
               node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
-              saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^(\d+)/); process.stdout.write(m?.[1] ?? "");')"
+              saved_number=""
+              if [ -f auth_info/creds.json ]; then
+                saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^(\d+)/); process.stdout.write(m?.[1] ?? "");')"
+              fi
               if [ "$saved_number" = "$BOT_NUMBER" ]; then
                 echo "Migrated the existing WhatsApp session for the configured number."
                 restored=true
