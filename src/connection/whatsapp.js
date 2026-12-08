@@ -28,10 +28,11 @@ const useMultiFileAuthState =
   baileys.default?.default?.useMultiFileAuthState;
 
 let activeSocket = null;
+let activeSaveCreds = null;
 let shutdownRequested = false;
 let shutdownHandlersRegistered = false;
 
-function registerShutdownHandlers(saveCreds) {
+function registerShutdownHandlers() {
   if (shutdownHandlersRegistered) return;
   shutdownHandlersRegistered = true;
 
@@ -43,7 +44,7 @@ function registerShutdownHandlers(saveCreds) {
     try {
       // Baileys normally persists every creds.update. Flush once more so a
       // cancellation immediately after an update does not lose the latest state.
-      await saveCreds();
+      if (activeSaveCreds) await activeSaveCreds();
       logger.info("WhatsApp credentials flushed to disk");
     } catch (error) {
       logger.error({ err: error }, "Could not flush WhatsApp credentials during shutdown");
@@ -116,7 +117,8 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     generateHighQualityLinkPreview: false
   });
   activeSocket = sock;
-  registerShutdownHandlers(saveCreds);
+  activeSaveCreds = saveCreds;
+  registerShutdownHandlers();
 
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("messages.upsert", createMessageHandler(sock));
