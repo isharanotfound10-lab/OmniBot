@@ -131,7 +131,8 @@ async function restartBot(bot) {
   if (bot.restartRequested) return `Bot ${bot.index} is already restarting.`;
   bot.restartRequested = true;
   bot.status = "restarting";
-  bot.child.kill("SIGTERM");
+  const child = bot.child;
+  setTimeout(() => { if (bot.child === child) child.kill("SIGTERM"); }, 1200).unref();
   return `Restart requested for Bot ${bot.index}. Its WhatsApp session will be saved before reconnecting.`;
 }
 
