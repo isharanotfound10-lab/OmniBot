@@ -34,6 +34,7 @@ jobs:
           set -euo pipefail
           BOT_NUMBERS=""
           BOT_NUMBER=""
+          OWNER_NUMBER=""
           while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
             key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -41,6 +42,7 @@ jobs:
             case "$key" in
               BOT_NUMBERS) BOT_NUMBERS="$value" ;;
               BOT_NUMBER) BOT_NUMBER="$value" ;;
+              OWNER_NUMBER) OWNER_NUMBER="$value" ;;
             esac
           done < settings.txt
 
@@ -123,7 +125,7 @@ jobs:
         shell: bash
         env:
           BOT_NUMBER: ${{ matrix.number }}
-          OWNER_NUMBER: ${{ matrix.owner }}
+          OWNER_NUMBER: ${{ matrix.sharedOwner }}
         run: |
           set -euo pipefail
           AUTH_METHOD="pairing"
