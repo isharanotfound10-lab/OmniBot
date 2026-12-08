@@ -40,7 +40,7 @@ The supervisor workflow encrypts each bot's separate Baileys auth directory usin
 
 ### GitHub-hosted runner limit
 
-GitHub-hosted jobs cannot run forever; each selected account runs for about **5 hours 50 minutes**, then shuts down cleanly and saves its encrypted session. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
+GitHub-hosted jobs cannot run forever; all selected bot processes run together for about **5 hours 50 minutes**, then shuts down cleanly and saves its encrypted session. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
 
 ## Local setup
 
