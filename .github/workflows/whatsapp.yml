@@ -246,7 +246,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME/.cache/ms-playwright" /tmp/playwright-bundle
           if gh release download playwright-chromium-v1 --repo "$GITHUB_REPOSITORY" --pattern "playwright-chromium-linux-x64.zip" --dir /tmp/playwright-bundle; then
-            unzip -oq /tmp/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
+            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
             python -m pip install --no-index --find-links=/tmp/playwright-bundle/wheels -r requirements-browser.txt
             cp -a /tmp/playwright-bundle/ms-playwright/. "$HOME/.cache/ms-playwright/"
           else
