@@ -47,6 +47,9 @@ function registerShutdownHandlers(saveCreds) {
       logger.info("WhatsApp credentials flushed to disk");
     } catch (error) {
       logger.error({ err: error }, "Could not flush WhatsApp credentials during shutdown");
+      if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
+        await rm(process.env.OMNIBOT_SESSION_VALID_MARKER, { force: true }).catch(() => {});
+      }
       process.exitCode = 1;
     }
 
