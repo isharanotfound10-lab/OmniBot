@@ -246,7 +246,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME/.cache/ms-playwright" /tmp/playwright-bundle
           if gh release download playwright-chromium-v1 --repo "$GITHUB_REPOSITORY" --pattern "playwright-chromium-linux-x64.zip" --dir /tmp/playwright-bundle; then
-            unzip -oq /tmp/playwright-bromium-linux-x64.zip -d /tmp/playwright-bundle
+            unzip -oq /tmp/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
             python -m pip install --no-index --find-links=/tmp/playwright-bundle/wheels -r requirements-browser.txt
             cp -a /tmp/playwright-bundle/ms-playwright/. "$HOME/.cache/ms-playwright/"
           else
@@ -279,8 +279,13 @@ jobs:
           run_bot() {
             timeout --signal=INT --kill-after=30s 350m npm start &
             BOT_PID=$!
-            wait "$BOT_PID"
-            result=$?
+            while :; do
+              wait "$BOT_PID"
+              result=$?
+              # A trapped cancellation can interrupt Bash wait before timeout
+              # has finished forwarding SIGINT to the Node process. Keep waiting.
+              if ! kill -0 "$BOT_PID" 2>/dev/null; then break; fi
+            done
             BOT_PID=""
             return "$result"
           }
