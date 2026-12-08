@@ -7,6 +7,7 @@ const descriptions = {
   plugins: "See the bot's tools (bot owner only)", pluginlist: "See the bot's tools (bot owner only)",
   mode: "Let everyone use the bot, or only the owner",
   restart: "Stop the bot so you can start it again", shutdown: "Turn the bot off",
+  rerun: "Restart a bot account inside the current Actions run", status: "Show the status of all bot accounts",
   setprefix: "Change the symbol used before commands",
   block: "Stop someone from using the bot", unblock: "Let someone use the bot again",
   broadcast: "Send a message to people who agreed to receive it (not ready yet)",
