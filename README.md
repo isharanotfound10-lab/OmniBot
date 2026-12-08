@@ -34,6 +34,9 @@ Each bot job encrypts its Baileys `auth_info/` directory using AES-256-GCM and u
 - The plain `auth_info/` directory is ignored by Git and is never committed.
 - Losing or replacing the encryption key means saved sessions cannot be decrypted.
 - Session artifacts are retained for 90 days.
+- You can use **Cancel workflow** to stop a running bot. The bot handles the interrupt, flushes its latest credentials, and the workflow's cleanup steps encrypt and upload the connected session before exiting. This requires the runner to reach its cleanup steps; a forced runner termination or hard kill cannot guarantee a backup.
+- If WhatsApp rejects a restored session (logged-out/401), OmniBot deletes that rejected local auth folder and restarts in fresh-pairing mode. The new pairing code appears in that account's Actions log. The workflow writes an invalidation marker so it will not keep restoring the rejected backup if pairing is interrupted.
+- A session is backed up only after WhatsApp has successfully connected. Cancelling before the first successful connection/pairing cannot produce a usable session backup.
 
 ### GitHub-hosted runner limit
 
