@@ -3,10 +3,10 @@ import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { parse } from "dotenv";
+import dotenv from "dotenv";
 import { readFile } from "node:fs/promises";
 
-const settings = parse(await readFile("settings.txt", "utf8"));
+const settings = dotenv.parse(await readFile("settings.txt", "utf8"));
 const rawNumbers = settings.BOT_NUMBERS || settings.BOT_NUMBER || process.env.BOT_NUMBERS || process.env.BOT_NUMBER || "";
 const numbers = rawNumbers.split(",").map(value => value.replace(/\D/g, "")).filter(Boolean);
 if (!numbers.length || numbers.some(number => !/^\d{8,15}$/.test(number)) || new Set(numbers).size !== numbers.length) {
