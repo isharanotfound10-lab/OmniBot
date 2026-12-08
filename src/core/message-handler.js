@@ -18,10 +18,11 @@ function getQuotedText(message) {
   return quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.videoMessage?.caption || quoted?.documentMessage?.caption || "";
 }
 
-function matchesOwnerNumber(jid, ownerNumber) {
-  if (!jid || !ownerNumber) return false;
+function matchesOwnerNumber(jid, ownerNumbers) {
+  if (!jid || !ownerNumbers) return false;
   const number = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
-  return number === String(ownerNumber).replace(/\D/g, "");
+  const owners = Array.isArray(ownerNumbers) ? ownerNumbers : [ownerNumbers];
+  return owners.some(owner => number === String(owner || "").replace(/\D/g, ""));
 }
 
 export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger }) {
