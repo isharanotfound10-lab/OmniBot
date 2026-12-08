@@ -69,7 +69,7 @@ function statusText() {
 }
 
 async function startBot(bot) {
-  if (shuttingDown || bot.child) return;
+  if (shuttingDown || bot.child || bot.status === "starting") return;
   bot.status = "starting";
   bot.intentionalStop = false;
   const sessionDir = path.join(root, "auth_info", bot.number);
@@ -92,8 +92,24 @@ async function startBot(bot) {
     OMNIBOT_SESSION_VALID_MARKER: path.join(process.env.RUNNER_TEMP || "/tmp", `omnibot-${bot.number}-valid`),
     OMNIBOT_SESSION_INVALID_MARKER: path.join(process.env.RUNNER_TEMP || "/tmp", `omnibot-${bot.number}-invalid`)
   };
-  bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: "inherit" });
+  bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   const child = bot.child;
+  const prefix = `[Bot ${bot.index} ${bot.number}] `;
+  for (const stream of [child.stdout, child.stderr]) {
+    let pending = "";
+    stream.setEncoding("utf8");
+    stream.on("data", chunk => {
+      pending += chunk;
+      const lines = pending.split("\n");
+      pending = lines.pop() || "";
+      for (const line of lines) console.log(prefix + line);
+    });
+    stream.on("end", () => { if (pending) console.log(prefix + pending); });
+  }
+  child.once("error", error => {
+    bot.status = "failed to spawn";
+    console.error(prefix + error.message);
+  });
   bot.status = "running";
   console.log(`[supervisor] Started Bot ${bot.index} (${bot.number}), PID ${child.pid}`);
   child.once("exit", async (code, signal) => {
