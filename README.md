@@ -8,39 +8,40 @@ A modular WhatsApp bot built with Baileys, with search/download plugins, QR and 
 
 After forking the repository:
 
-1. Open `settings.txt` and replace `YOUR_NUMBER` with your WhatsApp number in international format (country code plus digits, no plus sign or spaces). Optionally set `OWNER_NUMBER`; if left blank, the bot number is the owner.
+1. Open `settings.txt` and set `BOT_NUMBERS` to one or more WhatsApp numbers in international format (country code plus digits, no plus sign or spaces), separated by commas. The first number is account 1, the second is account 2, and so on. For a single account, enter one number. Optionally set `OWNER_NUMBER`; if blank, each account's own number is its owner.
 2. Create a **fine-grained personal access token** from **GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens**. Select this fork only and grant **Actions: Read and write** permission.
 3. In this fork, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `SESSION_KEY_SETUP_TOKEN` and paste the token.
-4. Run **Actions → Generate Session Encryption Key → Run workflow**. It generates a random 256-bit key, encrypts it for GitHub, stores it directly as `SESSION_ENCRYPTION_KEY`, and deletes the temporary `SESSION_KEY_SETUP_TOKEN` repository secret. The key itself is never printed in the workflow log. This is a one-time setup workflow; it does not rotate an existing key. Revoke the fine-grained token from your GitHub account settings after the workflow succeeds.
-5. Run **Actions → OmniBot WhatsApp → Run workflow**.
-6. On the first run, enter the pairing code shown in the Actions log in WhatsApp → Linked devices → Link with phone number.
+4. Run **Actions → Generate Session Encryption Key → Run workflow**. It generates a random 256-bit key, stores it as `SESSION_ENCRYPTION_KEY`, and deletes the temporary setup token. The key is never printed in the workflow log. This is a one-time setup; revoke the token afterward.
+5. Run **Actions → OmniBot WhatsApp → Run workflow**. In the `accounts` input, enter `all`, `1`, `2`, or a comma-separated selection such as `1,2`. Indexes refer to the order in `BOT_NUMBERS`.
+6. On the first run for each number, enter the pairing code shown in that account's Actions job log in WhatsApp → Linked devices → Link with phone number.
 
-The bot number and normal configuration live in `settings.txt`; the encryption key stays in GitHub Secrets. Never put the encryption key in `settings.txt` or commit it to the repository.
+### Multiple WhatsApp accounts
+
+- Each selected account runs in its own parallel GitHub Actions job with its own Baileys process and encrypted session artifact.
+- Sessions are stored independently by phone number. Selecting account 2 does not load or overwrite account 1's session.
+- Choose `all` to start every configured account, or enter indexes such as `1` or `1,3` to start selected accounts.
+- Add or remove numbers in `BOT_NUMBERS` without editing the workflow. Maximum 20 configured accounts.
+- Separate workflow runs are serialized to avoid two runs competing for the same account. Accounts selected together run in parallel; one account failing does not cancel the others.
+- For backwards compatibility, the old single-number `BOT_NUMBER` setting is still accepted if `BOT_NUMBERS` is absent.
+
 ### Persistent WhatsApp login
 
-After the bot stops at its scheduled runner checkpoint, the workflow encrypts the Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as a GitHub Actions artifact. Each `BOT_NUMBER` gets a separate artifact, so changing the number starts or restores that number’s own WhatsApp session. Switching back to a previously used number restores its earlier session instead of requiring another pairing. On the next run, the workflow downloads and decrypts the latest saved artifact for the configured number automatically.
+Each bot job encrypts its Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as an Actions artifact. Each number gets a separate artifact. On the next run, the workflow restores the saved artifact for that selected number.
 
-- Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.
-- To switch accounts, edit `BOT_NUMBER` in `settings.txt` and run the workflow. Each number is isolated; the first run for a new number asks you to pair it. Switching back restores its own saved session.
-- The first run after this update can migrate the old shared session only if its saved WhatsApp identity matches the configured `BOT_NUMBER`; a mismatched session is never reused.
+- Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret.
+- A new number requires pairing once. Switching back to a previously connected number restores its saved session.
+- The old shared session is migrated only if its decrypted WhatsApp identity matches the selected number.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
-- If you lose or replace the key, the old session cannot be decrypted and you will need to pair again.
-- Session artifacts are retained for 90 days. Run the workflow again before the saved artifact expires.
+- Losing or replacing the encryption key means saved sessions cannot be decrypted.
+- Session artifacts are retained for 90 days.
 
 ### GitHub-hosted runner limit
 
-GitHub-hosted jobs cannot run forever; the platform's maximum job duration is six hours. OmniBot now runs for about **5 hours 50 minutes**, then shuts down cleanly and saves the encrypted session before the runner limit. Start the workflow again to continue. You should not need to link WhatsApp again.
-
-This is not 24/7 hosting: the bot is offline between workflow runs. Continuous operation requires an always-on host or a self-hosted runner.
+GitHub-hosted jobs cannot run forever; each selected account runs for about **5 hours 50 minutes**, then shuts down cleanly and saves its encrypted session. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
 
 ## Local setup
 
-Requirements:
-- Node.js 20.11+
-- Python 3.12+
-- A WhatsApp account with Linked Devices available
-
-Install dependencies and configure `.env` or `settings.txt`, then run:
+Requirements: Node.js 20.11+, Python 3.12+, and a WhatsApp account with Linked Devices available.
 
 ```bash
 npm install
@@ -48,7 +49,7 @@ python -m pip install -r requirements-download.txt
 npm start
 ```
 
-For local first-time authentication, set `AUTH_METHOD=qr`, `pairing`, or `both`. Pairing requires `BOT_NUMBER` or `PAIRING_PHONE_NUMBER` in international format.
+For local authentication, set `AUTH_METHOD=qr`, `pairing`, or `both`. Pairing requires `BOT_NUMBER` or `PAIRING_PHONE_NUMBER` in international format. Local multi-account operation requires separate processes with distinct `BOT_NUMBER`, `OWNER_NUMBER`, and `SESSION_DIR` environment variables.
 
 ## Commands
 
