@@ -30,7 +30,6 @@ The supervisor workflow encrypts each bot's separate Baileys auth directory usin
 
 - Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret.
 - A new number requires pairing once. Switching back to a previously connected number restores its saved session.
-- The old shared session is migrated only if its decrypted WhatsApp identity matches the selected number.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
 - Losing or replacing the encryption key means saved sessions cannot be decrypted.
 - Session artifacts are retained for 90 days.
@@ -40,7 +39,7 @@ The supervisor workflow encrypts each bot's separate Baileys auth directory usin
 
 ### GitHub-hosted runner limit
 
-GitHub-hosted jobs cannot run forever; all selected bot processes run together for about **5 hours 50 minutes**, then shuts down cleanly and saves its encrypted session. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
+GitHub-hosted jobs cannot run forever; all selected bot processes run together for about **5 hours 50 minutes**, then shut down cleanly and save their encrypted sessions. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
 
 ## Local setup
 
