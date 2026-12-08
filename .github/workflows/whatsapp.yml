@@ -51,6 +51,7 @@ jobs:
 
           {
             echo "BOT_NUMBER=$BOT_NUMBER"
+            echo "SESSION_ARTIFACT_NAME=omnibot-session-$BOT_NUMBER"
             echo "PAIRING_PHONE_NUMBER=$BOT_NUMBER"
             echo "OWNER_NUMBER=$OWNER_NUMBER"
             echo "AUTH_METHOD=$AUTH_METHOD"
@@ -96,17 +97,36 @@ jobs:
             restore_dir="$RUNNER_TEMP/omnibot-session"
             rm -rf "$restore_dir"
             mkdir -p "$restore_dir"
-            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1; then
+
+            # Each WhatsApp number has its own encrypted artifact. This lets
+            # users switch numbers without overwriting or mixing account sessions.
+            if gh run download "$run_id" --name "$SESSION_ARTIFACT_NAME" --dir "$restore_dir" >/dev/null 2>&1; then
               if [ -f "$restore_dir/session.enc" ]; then
                 node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
-                echo "Restored the saved WhatsApp login."
+                echo "Restored the saved WhatsApp login for the configured number."
                 restored=true
                 break
               fi
             fi
+
+            # One-time migration path for the old shared artifact. Only accept
+            # it when the decrypted Baileys identity matches BOT_NUMBER.
+            rm -rf "$restore_dir"
+            mkdir -p "$restore_dir"
+            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1 && [ -f "$restore_dir/session.enc" ]; then
+              node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
+              saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^(\\d+)/); process.stdout.write(m?.[1] ?? "");')"
+              if [ "$saved_number" = "$BOT_NUMBER" ]; then
+                echo "Migrated the existing WhatsApp session for the configured number."
+                restored=true
+                break
+              fi
+              echo "::notice::The previous shared session belongs to a different number; it will not be used."
+              rm -rf auth_info
+            fi
           done
           if [ "$restored" = false ]; then
-            echo "No saved session was found. The first run will request a WhatsApp pairing code."
+            echo "No saved session exists for this number. A fresh WhatsApp pairing is required."
           fi
 
       - name: Restore bundled Playwright and Chromium
@@ -166,7 +186,7 @@ jobs:
         if: always() && steps.save-session.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: omnibot-session
+          name: ${{ env.SESSION_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/session.enc
           if-no-files-found: error
           retention-days: 90
