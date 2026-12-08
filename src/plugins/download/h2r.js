@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/hentai2read_search.py", import.meta.url));
 const pending = new Map();
@@ -83,11 +84,12 @@ export default {
 
     const key = keyFor(chat, senderJid, sender);
     const input = args.join(" ").trim();
-    const current = pending.get(key);
+    const replyKey = sessionKey(context, key);
+    const current = pending.get(replyKey);
 
     if (args[0]?.toLowerCase() === "reply") {
       if (!current || Date.now() - current.createdAt > TTL) {
-        pending.delete(key);
+        pending.delete(replyKey);
         return reply("⌛ That Hentai2Read search selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
@@ -102,7 +104,7 @@ export default {
         if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
         try {
           await sock.sendMessage(chat, { image: current.screenshot, caption: listing.caption, edit: current.promptKey });
-          pending.set(key, { ...current, chunkIndex: nextChunk, createdAt: Date.now() });
+          pending.set(replyKey, { ...current, chunkIndex: nextChunk, createdAt: Date.now() });
         } catch (error) {
           await reply("❌ Couldn't update the Hentai2Read results message. " + String(error.message || "").slice(0, 250));
         }
@@ -122,7 +124,8 @@ export default {
           const screenshot = await readFile(data.screenshot || screenshotPath);
           const image = await sock.sendMessage(chat, { image: screenshot, caption: listing.caption });
           await deleteMessage(sock, chat, current.promptKey);
-          pending.set(key, {
+          pending.delete(replyKey);
+          storeSession(pending, key, image?.key, {
             ...current, page: nextPage, results: data.results, chunks: listing.chunks,
             chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now()
           });
@@ -172,7 +175,7 @@ export default {
       const screenshot = await readFile(data.screenshot || screenshotPath);
       const image = await sock.sendMessage(chat, { image: screenshot, caption: listing.caption });
       await deleteMessage(sock, chat, status?.key);
-      pending.set(key, {
+      storeSession(pending, key, image?.key, {
         query: input, page: 1, results: data.results, chunks: listing.chunks,
         chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now()
       });

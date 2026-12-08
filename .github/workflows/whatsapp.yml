@@ -155,6 +155,7 @@ jobs:
             echo "AUTH_METHOD=$AUTH_METHOD"
             echo "PREFIX=$PREFIX"
             echo "LOG_LEVEL=info"
+            echo "OMNIBOT_SESSION_VALID_MARKER=$RUNNER_TEMP/omnibot-session-valid"
           } >> "$GITHUB_ENV"
 
       - name: Check session encryption key
@@ -189,11 +190,17 @@ jobs:
           mkdir -p auth_info
           mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
           restored=false
+          invalidated=false
           for run_id in "${run_ids[@]}"; do
             restore_dir="$RUNNER_TEMP/omnibot-session"
             rm -rf "$restore_dir"
             mkdir -p "$restore_dir"
             if gh run download "$run_id" --name "$SESSION_ARTIFACT_NAME" --dir "$restore_dir" >/dev/null 2>&1; then
+              if [ -f "$restore_dir/session.invalid" ]; then
+                echo "::warning::The latest saved session was rejected by WhatsApp. A fresh pairing is required; older backups will not be reused."
+                invalidated=true
+                break
+              fi
               if [ -f "$restore_dir/session.enc" ]; then
                 node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
                 echo "Restored saved WhatsApp login for account ${{ matrix.index }}."
@@ -203,22 +210,32 @@ jobs:
             fi
             rm -rf "$restore_dir"
             mkdir -p "$restore_dir"
-            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1 && [ -f "$restore_dir/session.enc" ]; then
-              node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
-              saved_number=""
-              if [ -f auth_info/creds.json ]; then
-                saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^([0-9]+)/); process.stdout.write(m?.[1] ?? "");')"
-              fi
-              if [ "$saved_number" = "$BOT_NUMBER" ]; then
-                echo "Migrated existing WhatsApp session for account ${{ matrix.index }}."
-                restored=true
+            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1; then
+              if [ -f "$restore_dir/session.invalid" ]; then
+                echo "::warning::The latest shared session was invalidated; older backups will not be reused."
+                invalidated=true
                 break
               fi
-              rm -rf auth_info
+              if [ -f "$restore_dir/session.enc" ]; then
+                node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
+                saved_number=""
+                if [ -f auth_info/creds.json ]; then
+                  saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^([0-9]+)/); process.stdout.write(m?.[1] ?? "");')"
+                fi
+                if [ "$saved_number" = "$BOT_NUMBER" ]; then
+                  echo "Migrated existing WhatsApp session for account ${{ matrix.index }}."
+                  restored=true
+                  break
+                fi
+                rm -rf auth_info
+              fi
             fi
           done
           if [ "$restored" = false ]; then
-            echo "No saved session for account ${{ matrix.index }}; fresh pairing required."
+            echo "No usable saved session for account ${{ matrix.index }}; fresh pairing may be required."
+          fi
+          if [ "$invalidated" = true ]; then
+            echo "Previous session invalidation marker found. Starting with empty auth."
           fi
 
       - name: Restore bundled Playwright and Chromium
@@ -242,37 +259,95 @@ jobs:
             python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
           fi
 
-      - name: Run OmniBot
+      - name: Run OmniBot (graceful cancellation and fresh-pair recovery)
         id: start-bot
         shell: bash
         run: |
           set +e
-          timeout --signal=INT --kill-after=45s 350m npm start
+          MARKER="$RUNNER_TEMP/omnibot-session-valid"
+          rm -f "$MARKER"
+          BOT_PID=""
+          cancel_requested=0
+
+          forward_cancel() {
+            cancel_requested=1
+            echo "Cancellation requested. Sending SIGINT to OmniBot so it can flush credentials."
+            if [[ -n "$BOT_PID" ]]; then kill -INT "$BOT_PID" 2>/dev/null || true; fi
+          }
+          trap forward_cancel INT TERM
+
+          run_bot() {
+            timeout --signal=INT --kill-after=30s 350m npm start &
+            BOT_PID=$!
+            while :; do
+              wait "$BOT_PID"
+              result=$?
+              # A trapped cancellation can interrupt Bash wait before timeout
+              # has finished forwarding SIGINT to the Node process. Keep waiting.
+              if ! kill -0 "$BOT_PID" 2>/dev/null; then break; fi
+            done
+            BOT_PID=""
+            return "$result"
+          }
+
+          run_bot
           status=$?
-          if [ "$status" -eq 124 ] || [ "$status" -eq 130 ]; then
-            echo "Reached runner checkpoint. Saving this account's WhatsApp login."
+
+          # Exit code 42 is emitted only when Baileys reports loggedOut/401.
+          # The connection handler has already removed the rejected auth folder.
+          if [[ "$status" -eq 42 ]]; then
+            echo "WhatsApp rejected the saved session. Starting again with empty auth to generate a new pairing code."
+            echo "session_invalid=true" >> "$GITHUB_OUTPUT"
+            rm -rf auth_info
+            rm -f "$MARKER"
+            run_bot
+            status=$?
+          fi
+
+          if [[ -f "$MARKER" ]]; then
+            echo "session_valid=true" >> "$GITHUB_OUTPUT"
+            echo "A connected WhatsApp session is ready for encrypted backup."
+          else
+            echo "session_valid=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No successfully connected session is available to back up."
+          fi
+
+          if [[ "$status" -eq 124 || "$status" -eq 130 || "$status" -eq 143 || "$cancel_requested" -eq 1 ]]; then
+            echo "OmniBot stopped at a timeout or cancellation checkpoint; cleanup steps will save the valid session if one exists."
             exit 0
           fi
           exit "$status"
 
-      - name: Encrypt this account's WhatsApp session
-        id: save-session
+      - name: Prepare encrypted session backup or invalidation marker
+        id: prepare-session
         if: always() && steps.restore-session.outcome == 'success'
         env:
           SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
-          if ! find auth_info -type f -print -quit | grep -q .; then
-            echo "::warning::No WhatsApp auth files found; no session artifact will be saved."
-            exit 1
-          fi
-          node scripts/session-store.js encrypt auth_info "$RUNNER_TEMP/session.enc"
+          backup_dir="$RUNNER_TEMP/session-backup"
+          rm -rf "$backup_dir"
+          mkdir -p "$backup_dir"
 
-      - name: Save encrypted session for this account
-        if: always() && steps.save-session.outcome == 'success'
+          if [ -f "$RUNNER_TEMP/omnibot-session-valid" ] && [ "${{ steps.start-bot.outputs.session_valid }}" = "true" ]; then
+            node scripts/session-store.js encrypt auth_info "$backup_dir/session.enc"
+            echo "backup_ready=true" >> "$GITHUB_OUTPUT"
+            echo "Encrypted the latest connected WhatsApp session."
+          elif [ "${{ steps.start-bot.outputs.session_invalid }}" = "true" ]; then
+            touch "$backup_dir/session.invalid"
+            echo "backup_ready=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Saved an invalidation marker so future runs cannot restore the rejected session."
+          else
+            echo "No valid connected session or logout marker is available; leaving the previous backup untouched."
+            echo "backup_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save encrypted session backup
+        if: always() && steps.prepare-session.outputs.backup_ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.SESSION_ARTIFACT_NAME }}
-          path: ${{ runner.temp }}/session.enc
+          path: ${{ runner.temp }}/session-backup/
           if-no-files-found: error
           retention-days: 90

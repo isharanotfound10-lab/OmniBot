@@ -2,7 +2,7 @@ import * as baileys from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { logger } from "../utils/logger.js";
 
 // Baileys v6 may be exposed through a nested default export depending on
@@ -28,25 +28,46 @@ const useMultiFileAuthState =
   baileys.default?.default?.useMultiFileAuthState;
 
 let activeSocket = null;
+let activeSaveCreds = null;
 let shutdownRequested = false;
 let shutdownHandlersRegistered = false;
 
 function registerShutdownHandlers() {
   if (shutdownHandlersRegistered) return;
   shutdownHandlersRegistered = true;
-  const shutdown = signal => {
+
+  const shutdown = async signal => {
+    if (shutdownRequested) return;
     shutdownRequested = true;
-    logger.info({ signal }, "Stopping OmniBot cleanly before the runner session ends");
+    logger.info({ signal }, "Stopping OmniBot cleanly; flushing WhatsApp credentials before exit");
+
+    try {
+      // Baileys normally persists every creds.update. Flush once more so a
+      // cancellation immediately after an update does not lose the latest state.
+      if (activeSaveCreds) await activeSaveCreds();
+      logger.info("WhatsApp credentials flushed to disk");
+    } catch (error) {
+      logger.error({ err: error }, "Could not flush WhatsApp credentials during shutdown");
+      if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
+        await rm(process.env.OMNIBOT_SESSION_VALID_MARKER, { force: true }).catch(() => {});
+      }
+      process.exitCode = 1;
+    }
+
     try {
       activeSocket?.end(new Error("Process received " + signal));
     } catch (error) {
       logger.warn({ err: error }, "Error while closing the WhatsApp socket");
     }
-    const forceExit = setTimeout(() => process.exit(0), 1500);
+
+    // Leave time for the runner to collect the completed child process and run
+    // the always() artifact-upload steps.
+    const forceExit = setTimeout(() => process.exit(process.exitCode ?? 0), 4000);
     forceExit.unref();
   };
-  process.once("SIGINT", () => shutdown("SIGINT"));
-  process.once("SIGTERM", () => shutdown("SIGTERM"));
+
+  process.once("SIGINT", () => { void shutdown("SIGINT"); });
+  process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
 }
 
 if (typeof makeWASocket !== "function") {
@@ -96,10 +117,10 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     generateHighQualityLinkPreview: false
   });
   activeSocket = sock;
+  activeSaveCreds = saveCreds;
   registerShutdownHandlers();
 
   sock.ev.on("creds.update", saveCreds);
-  // Build the message listener with this socket instance, including after reconnects.
   sock.ev.on("messages.upsert", createMessageHandler(sock));
 
   let pairingRequested = false;
@@ -126,19 +147,45 @@ export async function startWhatsApp({ config, createMessageHandler }) {
       }
     }
 
-    if (connection === "open") logger.info("WhatsApp connected successfully");
+    if (connection === "open") {
+      logger.info("WhatsApp connected successfully");
+      if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
+        try {
+          await writeFile(process.env.OMNIBOT_SESSION_VALID_MARKER, new Date().toISOString(), { mode: 0o600 });
+          logger.info("Session marked valid for encrypted backup.");
+        } catch (error) {
+          logger.error({ err: error }, "Could not mark the connected session as valid");
+        }
+      }
+    }
+
     if (connection === "close") {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       logger.warn({ statusCode, loggedOut, shuttingDown: shutdownRequested }, "WhatsApp connection closed");
       if (shutdownRequested) return;
-      if (!loggedOut) {
-        setTimeout(() => startWhatsApp({ config, createMessageHandler }).catch(error =>
-          logger.error({ err: error }, "Reconnect failed")
-        ), 3000);
-      } else {
-        logger.error("Session logged out. Clear auth_info only if you intend to pair again.");
+
+      if (loggedOut) {
+        // Exit with a distinct code so GitHub Actions can discard this rejected
+        // auth directory and immediately restart in fresh-pairing mode.
+        logger.error("WhatsApp rejected this saved session (401/logged out). Clearing the invalid local session and requesting a new pairing code.");
+        try {
+          if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
+            await rm(process.env.OMNIBOT_SESSION_VALID_MARKER, { force: true });
+          }
+          await rm(config.sessionDir, { recursive: true, force: true });
+        } catch (error) {
+          logger.error({ err: error }, "Could not clear the rejected WhatsApp session");
+          process.exit(1);
+          return;
+        }
+        process.exit(42);
+        return;
       }
+
+      setTimeout(() => startWhatsApp({ config, createMessageHandler }).catch(error =>
+        logger.error({ err: error }, "Reconnect failed")
+      ), 3000);
     }
   });
 

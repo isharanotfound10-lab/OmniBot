@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/xanime_search.py", import.meta.url));
 const pending = new Map();
@@ -51,11 +52,12 @@ export default {
     const { args, reply, sock, chat, senderJid, sender, plugins } = context;
     const key = keyFor(chat, senderJid, sender);
     const input = args.join(" ").trim();
-    const current = pending.get(key);
+    const replyKey = sessionKey(context, key);
+    const current = pending.get(replyKey);
 
     if (args[0]?.toLowerCase() === "reply") {
       if (!current || Date.now() - current.createdAt > TTL) {
-        pending.delete(key);
+        pending.delete(replyKey);
         return reply("⌛ That XAnime search selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
@@ -88,7 +90,7 @@ export default {
       if (status?.key) {
         try { await sock.sendMessage(chat, { delete: status.key }); } catch {}
       }
-      pending.set(key, { results: data.results, promptKey: prompt?.key, createdAt: Date.now() });
+      storeSession(pending, key, prompt?.key, { results: data.results, promptKey: prompt?.key, createdAt: Date.now() });
     } catch (error) {
       const message = "❌ XAnime search failed.\n" + String(error.message || "Unknown error").slice(0, 600);
       if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });

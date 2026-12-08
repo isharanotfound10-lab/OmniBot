@@ -43,35 +43,23 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const settings = await getSettings(config.dataDir);
       const activePrefix = settings.prefix || config.prefix;
 
-      // Interpret downloader selections only when they reply to the matching bot menu.
+      // Route selections using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
-      if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "r34 reply " + text.trim();
-      } else if (owner && /^\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*$/.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*filter selection/i.test(quotedText)) {
-        text = activePrefix + "r34 reply " + text.trim();
-      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Hentai2Read\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "h2r reply " + text.trim();
-      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "hitomi reply " + text.trim();
-      } else if (owner && /^\d+$/.test(text.trim()) &&
-          /XAnime\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "xanime reply " + text.trim();
-      } else if (owner && /^[1-4]$/.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "r34dl " + text.trim();
-      } else if (owner && /^\d+$/.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
-      } else if (owner && /^(?:all|all episodes|all eps|\d+(?:[\s,]+\d+)*)$/i.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose an episode/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
-      } else if (owner && /^(?:480p|720p|1080p)$/i.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
+      const selection = text.trim();
+      const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
+      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
+      if (owner && (numeric || xAnimeSpecial)) {
+        const routes = [
+          [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
+          [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
+          [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
+          [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
+          [/XAnime\s*[—-]\s*search results/i, "xanime"],
+          [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
+        ];
+        const route = routes.find(([pattern]) => pattern.test(quotedText));
+        if (route) text = activePrefix + route[1] + " reply " + selection;
       }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
