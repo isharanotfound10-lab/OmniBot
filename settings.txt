@@ -1,5 +1,8 @@
 # Add WhatsApp accounts in order, separated by commas.
 # Use international format with country code, digits only (no + or spaces).
 BOT_NUMBERS=94761053433
+# Optional: this number is an additional owner of every selected bot.
+# Each bot account is also automatically its own owner.
+OWNER_NUMBER=
 AUTH_METHOD=pairing
 PREFIX=.
