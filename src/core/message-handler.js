@@ -76,6 +76,11 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           await sock.sendMessage(chat, { text: "Use *" + activePrefix + "rerun 1*, *" + activePrefix + "rerun 2*, or *" + activePrefix + "rerun all*." }, { quoted: msg });
           continue;
         }
+        try {
+          await sock.sendMessage(chat, { react: { text: "👀", key: msg.key } });
+        } catch (error) {
+          logger.warn({ err: error }, "Could not react to supervisor command");
+        }
         const result = await requestSupervisor(action, target);
         await sock.sendMessage(chat, { text: (result.ok ? "✅ " : "❌ ") + result.message }, { quoted: msg });
         continue;
