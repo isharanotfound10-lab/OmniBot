@@ -20,7 +20,9 @@ The bot number and normal configuration live in `settings.txt`; the encryption k
 
 After the bot stops at its scheduled runner checkpoint, the workflow encrypts the Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as a GitHub Actions artifact. Each `BOT_NUMBER` gets a separate artifact, so changing the number starts or restores that number’s own WhatsApp session. Switching back to a previously used number restores its earlier session instead of requiring another pairing. On the next run, the workflow downloads and decrypts the latest saved artifact for the configured number automatically.
 
-- Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.\n- To switch accounts, edit `BOT_NUMBER` in `settings.txt` and run the workflow. Each number is isolated; the first run for a new number asks you to pair it. Switching back restores its own saved session.\n- The first run after this update can migrate the old shared session only if its saved WhatsApp identity matches the configured `BOT_NUMBER`; a mismatched session is never reused.
+- Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.
+- To switch accounts, edit `BOT_NUMBER` in `settings.txt` and run the workflow. Each number is isolated; the first run for a new number asks you to pair it. Switching back restores its own saved session.
+- The first run after this update can migrate the old shared session only if its saved WhatsApp identity matches the configured `BOT_NUMBER`; a mismatched session is never reused.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
 - If you lose or replace the key, the old session cannot be decrypted and you will need to pair again.
 - Session artifacts are retained for 90 days. Run the workflow again before the saved artifact expires.
