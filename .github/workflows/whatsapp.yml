@@ -129,7 +129,8 @@ jobs:
             echo "Found encrypted sessions in the bot-sessions branch."
             if git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$repo_restore"; then
               for number in "${numbers[@]}"; do
-                folder="$repo_restore/sessions/$number"
+                account_id="$(printf '%s' "$number" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
+                folder="$repo_restore/sessions/$account_id"
                 if [ -f "$folder/session.invalid" ]; then
                   invalidated[$number]=1
                 elif [ -f "$folder/session.enc" ]; then
@@ -258,6 +259,8 @@ jobs:
 
       - name: Save encrypted WhatsApp sessions to repository
         if: always()
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -281,9 +284,10 @@ jobs:
           # or an invalidation marker. Other account backups remain untouched.
           while IFS= read -r -d '' account_dir; do
             account="$(basename "$account_dir")"
-            rm -rf "$store/sessions/$account"
+            account_id="$(printf '%s' "$account" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
+            rm -rf "$store/sessions/$account_id"
             mkdir -p "$store/sessions"
-            cp -a "$account_dir" "$store/sessions/$account"
+            cp -a "$account_dir" "$store/sessions/$account_id"
           done < <(find "$backup" -mindepth 1 -maxdepth 1 -type d -print0)
 
           # Keep the branch as a single-snapshot store: force-update one commit
