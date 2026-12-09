@@ -10,7 +10,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -111,55 +111,82 @@ jobs:
 
       - name: Restore encrypted WhatsApp sessions
         env:
-          GH_TOKEN: ${{ github.token }}
-          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+          GH_TOKEN: \${{ github.token }}
+          SESSION_ENCRYPTION_KEY: \${{ secrets.SESSION_ENCRYPTION_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p auth_info
           IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
-          mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
           declare -A restored=()
           declare -A invalidated=()
-          for run_id in "${run_ids[@]}"; do
-            unified="$RUNNER_TEMP/restore-unified-$run_id"
-            rm -rf "$unified"; mkdir -p "$unified"
-            if gh run download "$run_id" --name omnibot-sessions --dir "$unified" >/dev/null 2>&1; then
-              for number in "${numbers[@]}"; do
-                [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
-                folder="$unified/$number"
-                if [ -f "$folder/session.invalid" ]; then invalidated[$number]=1; continue; fi
-                if [ -f "$folder/session.enc" ]; then
+          repo_restore="$RUNNER_TEMP/repo-session-restore"
+          rm -rf "$repo_restore"
+          mkdir -p "$repo_restore"
+
+          # The dedicated bot-sessions branch is the primary, persistent store.
+          if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
+            echo "Found encrypted sessions in the bot-sessions branch."
+            if git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$repo_restore"; then
+              for number in "\${numbers[@]}"; do
+                folder="$repo_restore/sessions/$number"
+                if [ -f "$folder/session.invalid" ]; then
+                  invalidated[$number]=1
+                elif [ -f "$folder/session.enc" ]; then
                   mkdir -p "auth_info/$number"
                   node scripts/session-store.js decrypt "$folder/session.enc" "auth_info/$number"
                   restored[$number]=1
-                  echo "Restored saved login for account $number."
+                  echo "Restored saved login for account $number from repository storage."
                 fi
               done
             fi
-            for number in "${numbers[@]}"; do
-              [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
-              legacy="$RUNNER_TEMP/restore-$number-$run_id"
-              rm -rf "$legacy"; mkdir -p "$legacy"
-              if gh run download "$run_id" --name "omnibot-session-$number" --dir "$legacy" >/dev/null 2>&1; then
-                if [ -f "$legacy/session.invalid" ]; then invalidated[$number]=1
-                elif [ -f "$legacy/session.enc" ]; then
-                  mkdir -p "auth_info/$number"
-                  node scripts/session-store.js decrypt "$legacy/session.enc" "auth_info/$number"
-                  restored[$number]=1
-                  echo "Restored legacy saved login for account $number."
-                fi
+          else
+            # One-time migration path: recover the newest existing Actions artifact.
+            echo "No bot-sessions branch yet; checking older Actions artifacts for migration."
+            mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
+            for run_id in "\${run_ids[@]}"; do
+              unified="$RUNNER_TEMP/restore-unified-$run_id"
+              rm -rf "$unified"; mkdir -p "$unified"
+              if gh run download "$run_id" --name omnibot-sessions --dir "$unified" >/dev/null 2>&1; then
+                for number in "\${numbers[@]}"; do
+                  [[ -n "\${restored[$number]:-}" || -n "\${invalidated[$number]:-}" ]] && continue
+                  folder="$unified/$number"
+                  if [ -f "$folder/session.invalid" ]; then invalidated[$number]=1; continue; fi
+                  if [ -f "$folder/session.enc" ]; then
+                    mkdir -p "auth_info/$number"
+                    node scripts/session-store.js decrypt "$folder/session.enc" "auth_info/$number"
+                    restored[$number]=1
+                    echo "Migrated saved login for account $number from an Actions artifact."
+                  fi
+                done
               fi
+              for number in "\${numbers[@]}"; do
+                [[ -n "\${restored[$number]:-}" || -n "\${invalidated[$number]:-}" ]] && continue
+                legacy="$RUNNER_TEMP/restore-$number-$run_id"
+                rm -rf "$legacy"; mkdir -p "$legacy"
+                if gh run download "$run_id" --name "omnibot-session-$number" --dir "$legacy" >/dev/null 2>&1; then
+                  if [ -f "$legacy/session.invalid" ]; then invalidated[$number]=1
+                  elif [ -f "$legacy/session.enc" ]; then
+                    mkdir -p "auth_info/$number"
+                    node scripts/session-store.js decrypt "$legacy/session.enc" "auth_info/$number"
+                    restored[$number]=1
+                    echo "Migrated legacy saved login for account $number."
+                  fi
+                fi
+              done
+              all_done=true
+              for number in "\${numbers[@]}"; do
+                if [[ -z "\${restored[$number]:-}" && -z "\${invalidated[$number]:-}" ]]; then all_done=false; fi
+              done
+              [[ "$all_done" == true ]] && break
             done
-            all_done=true
-            for number in "${numbers[@]}"; do
-              if [[ -z "${restored[$number]:-}" && -z "${invalidated[$number]:-}" ]]; then all_done=false; fi
-            done
-            [[ "$all_done" == true ]] && break
-          done
-          for number in "${numbers[@]}"; do
-            if [[ -n "${invalidated[$number]:-}" ]]; then echo "::warning::Account $number has an invalidated session and needs fresh pairing."
-            elif [[ -z "${restored[$number]:-}" ]]; then echo "No saved session for account $number; pairing may be required."
+          fi
+
+          for number in "\${numbers[@]}"; do
+            if [[ -n "\${invalidated[$number]:-}" ]]; then
+              echo "::warning::Account $number has an invalidated session and needs fresh pairing."
+            elif [[ -z "\${restored[$number]:-}" ]]; then
+              echo "No saved session for account $number; pairing may be required."
             fi
           done
 
@@ -229,11 +256,49 @@ jobs:
           done
           find "$backup" -mindepth 1 -maxdepth 1 -type d -empty -delete
 
-      - name: Save encrypted WhatsApp sessions
+      - name: Save encrypted WhatsApp sessions to repository
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: omnibot-sessions
-          path: ${{ runner.temp }}/session-backup/
-          if-no-files-found: ignore
-          retention-days: 90
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/session-backup"
+          if [[ ! -d "$backup" ]] || ! find "$backup" -type f -print -quit | grep -q .; then
+            echo "No session changes to save."
+            exit 0
+          fi
+
+          store="$RUNNER_TEMP/repo-session-store"
+          rm -rf "$store"
+          mkdir -p "$store/sessions"
+
+          # Start from the previous snapshot so accounts not changed in this run survive.
+          if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
+            git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$store" || true
+            mkdir -p "$store/sessions"
+          fi
+
+          # Replace only accounts for which this run produced a new encrypted session
+          # or an invalidation marker. Other account backups remain untouched.
+          while IFS= read -r -d '' account_dir; do
+            account="$(basename "$account_dir")"
+            rm -rf "$store/sessions/$account"
+            mkdir -p "$store/sessions"
+            cp -a "$account_dir" "$store/sessions/$account"
+          done < <(find "$backup" -mindepth 1 -maxdepth 1 -type d -print0)
+
+          # Keep the branch as a single-snapshot store: force-update one commit
+          # rather than growing a commit/history entry for every six-hour run.
+          git checkout --orphan bot-sessions
+          git clean -fdx
+          mkdir -p sessions
+          cp -a "$store/sessions/." sessions/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sessions
+          if git diff --cached --quiet; then
+            echo "Encrypted session snapshot is unchanged."
+            exit 0
+          fi
+          git commit -m "Update encrypted WhatsApp session snapshot"
+          git push --force origin HEAD:refs/heads/bot-sessions
+          echo "Encrypted WhatsApp sessions saved to the bot-sessions branch."
