@@ -2,6 +2,12 @@ name: OmniBot WhatsApp
 
 on:
   workflow_dispatch:
+    inputs:
+      crash_retries:
+        description: "Consecutive unexpected-crash recovery attempts (managed automatically)"
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: read
@@ -139,14 +145,25 @@ jobs:
       - name: Run OmniBot
         id: start-bot
         shell: bash
+        env:
+          CRASH_RETRIES: ${{ inputs.crash_retries || '0' }}
         run: |
           set +e
           timeout --signal=INT --kill-after=45s 340m npm start
           status=$?
+          set -e
+
           if [ "$status" -eq 124 ] || [ "$status" -eq 130 ]; then
             echo "Reached the 5h40m checkpoint. Saving the WhatsApp login before automatic restart."
+            echo "crash_retries=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          current_retries="${CRASH_RETRIES:-0}"
+          if ! [[ "$current_retries" =~ ^[0-9]+$ ]]; then current_retries=0; fi
+          next_retries=$((current_retries + 1))
+          echo "crash_retries=$next_retries" >> "$GITHUB_OUTPUT"
+          echo "::warning::OmniBot exited unexpectedly with status $status. Recovery attempt $next_retries will be considered after the session is saved."
           exit "$status"
 
       - name: Encrypt WhatsApp session
@@ -173,11 +190,21 @@ jobs:
           retention-days: 90
 
       - name: Start the next OmniBot run
-        if: success() && steps.upload-session.outcome == 'success'
+        if: always() && steps.upload-session.outcome == 'success' && (steps.start-bot.outcome == 'success' || (inputs.crash_retries || '0') < '3')
         env:
           GH_TOKEN: ${{ github.token }}
+          NEXT_CRASH_RETRIES: ${{ steps.start-bot.outputs.crash_retries || '0' }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "Encrypted session uploaded. Queueing the next OmniBot run on ${GITHUB_REF_NAME}."
-          gh workflow run whatsapp.yml --ref "${GITHUB_REF_NAME}"
+          if [ "${NEXT_CRASH_RETRIES}" -gt 0 ]; then
+            echo "Encrypted session uploaded. Queueing crash-recovery attempt ${NEXT_CRASH_RETRIES}/3 on ${GITHUB_REF_NAME}."
+          else
+            echo "Encrypted session uploaded. Queueing the next scheduled OmniBot run on ${GITHUB_REF_NAME}."
+          fi
+          gh workflow run whatsapp.yml --ref "${GITHUB_REF_NAME}" -f crash_retries="${NEXT_CRASH_RETRIES}"
+
+      - name: Report recovery limit
+        if: always() && steps.start-bot.outcome == 'failure' && (inputs.crash_retries || '0') >= '3'
+        run: |
+          echo "::error::OmniBot crashed repeatedly. The encrypted session was saved, but automatic recovery stopped after 3 consecutive crash attempts. Start the workflow manually to try again."
