@@ -6,8 +6,8 @@ on:
       crash_retries:
         description: "Consecutive unexpected-crash recovery attempts (managed automatically)"
         required: false
-        default: "0"
-        type: string
+        default: 0
+        type: number
 
 permissions:
   contents: read
@@ -146,7 +146,7 @@ jobs:
         id: start-bot
         shell: bash
         env:
-          CRASH_RETRIES: ${{ inputs.crash_retries || '0' }}
+          CRASH_RETRIES: ${{ inputs.crash_retries || 0 }}
         run: |
           set +e
           timeout --signal=INT --kill-after=45s 340m npm start
@@ -164,6 +164,10 @@ jobs:
           next_retries=$((current_retries + 1))
           echo "crash_retries=$next_retries" >> "$GITHUB_OUTPUT"
           echo "::warning::OmniBot exited unexpectedly with status $status. Recovery attempt $next_retries will be considered after the session is saved."
+          if [ "$status" -eq 0 ]; then
+            echo "::warning::OmniBot stopped without an error code before the scheduled checkpoint; treating this as an unexpected exit."
+            exit 1
+          fi
           exit "$status"
 
       - name: Encrypt WhatsApp session
@@ -190,7 +194,7 @@ jobs:
           retention-days: 90
 
       - name: Start the next OmniBot run
-        if: always() && steps.upload-session.outcome == 'success' && (steps.start-bot.outcome == 'success' || fromJSON(inputs.crash_retries || '0') < 3)
+        if: always() && steps.upload-session.outcome == 'success' && (steps.start-bot.outcome == 'success' || inputs.crash_retries < 3)
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT_CRASH_RETRIES: ${{ steps.start-bot.outputs.crash_retries || '0' }}
@@ -205,6 +209,6 @@ jobs:
           gh workflow run whatsapp.yml --ref "${GITHUB_REF_NAME}" -f crash_retries="${NEXT_CRASH_RETRIES}"
 
       - name: Report recovery limit
-        if: always() && steps.start-bot.outcome == 'failure' && fromJSON(inputs.crash_retries || '0') >= 3
+        if: always() && steps.start-bot.outcome == 'failure' && inputs.crash_retries >= 3
         run: |
           echo "::error::OmniBot crashed repeatedly. The encrypted session was saved, but automatic recovery stopped after 3 consecutive crash attempts. Start the workflow manually to try again."
