@@ -60,6 +60,7 @@ const bots = new Map(numbers.map((number, offset) => [offset + 1, {
   index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false
 }]));
 let shuttingDown = false;
+let startupComplete = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function statusText() {
@@ -136,6 +137,17 @@ async function startBot(bot) {
     }
     bot.status = code === 0 ? "stopped" : `failed (exit ${code ?? signal})`;
     console.log(`[supervisor] Bot ${bot.index} exited: code=${code}, signal=${signal}`);
+    // A clean exit is the .shutdown path. Keep the supervisor alive while any
+    // selected account is still running, but finish the Actions job when the
+    // last selected bot has shut down.
+    const noSelectedBotsRunning = startupComplete && selected.every(index => {
+      const candidate = bots.get(index);
+      return !candidate.child && !candidate.restartRequested &&
+        !["starting", "running", "restarting", "pairing again"].includes(candidate.status);
+    });
+    if (code === 0 && noSelectedBotsRunning) {
+      await shutdown("all selected bots stopped");
+    }
   });
 }
 
@@ -198,4 +210,9 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 console.log(`[supervisor] Managing ${numbers.length} configured account(s) in one Actions job.`);
 console.log(`[supervisor] Initially starting account(s): ${selected.join(", ")}`);
 for (const index of selected) await startBot(bots.get(index));
+startupComplete = true;
+// Handle a bot that exited cleanly while the remaining selected accounts were starting.
+if (selected.every(index => !bots.get(index).child && bots.get(index).status === "stopped")) {
+  await shutdown("all selected bots stopped during startup");
+}
 console.log("[supervisor] Owner commands: .rerun 1, .rerun 2, .rerun all, .status");
