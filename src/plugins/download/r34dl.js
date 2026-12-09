@@ -64,7 +64,9 @@ export default {
   category: "download",
   description: "Download a selected Rule34Video video quality",
   async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender, msg }) {
-    const input = args.join(" ").trim();
+    const rawInput = args.join(" ").trim();
+    // The shared reply router prefixes numbered menu replies with "reply".
+    const input = rawInput.replace(/^reply\s+/i, "").trim();
     const url = extractUrl(input);
     const key = `${chat}:${senderJid || sender}`;
     const replyKey = sessionKey({ msg }, key);
