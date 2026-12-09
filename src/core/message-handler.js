@@ -1,6 +1,7 @@
 import { isOwner } from "./permissions.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { requestSupervisor } from "./supervisor-client.js";
 
 async function getSettings(dataDir) {
   try { return JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")); }
@@ -65,6 +66,26 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
+
+      const control = text.slice(activePrefix.length).trim().match(/^(rerun|status)(?:\s+(\S+))?$/i);
+      if (control) {
+        if (!owner) continue;
+        const action = control[1].toLowerCase();
+        const target = control[2] || "";
+        if (action === "rerun" && !target) {
+          await sock.sendMessage(chat, { text: "Use *" + activePrefix + "rerun 1*, *" + activePrefix + "rerun 2*, or *" + activePrefix + "rerun all*." }, { quoted: msg });
+          continue;
+        }
+        try {
+          await sock.sendMessage(chat, { react: { text: "👀", key: msg.key } });
+        } catch (error) {
+          logger.warn({ err: error }, "Could not react to supervisor command");
+        }
+        const result = await requestSupervisor(action, target);
+        await sock.sendMessage(chat, { text: (result.ok ? "✅ " : "❌ ") + result.message }, { quoted: msg });
+        continue;
+      }
+
       const isGroup = chat.endsWith("@g.us");
       const limited = rateLimiter.check(chat + ":" + sender);
       const reply = async (content, options = {}) =>

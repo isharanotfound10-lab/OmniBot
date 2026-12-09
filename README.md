@@ -13,24 +13,23 @@ After forking the repository:
 3. In this fork, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `SESSION_KEY_SETUP_TOKEN` and paste the token.
 4. Run **Actions → Generate Session Encryption Key → Run workflow**. It generates a random 256-bit key, stores it as `SESSION_ENCRYPTION_KEY`, and deletes the temporary setup token. The key is never printed in the workflow log. This is a one-time setup; revoke the token afterward.
 5. Run **Actions → OmniBot WhatsApp → Run workflow**. In the `accounts` input, enter `all`, `1`, `2`, or a comma-separated selection such as `1,2`. Indexes refer to the order in `BOT_NUMBERS`.
-6. On the first run for each number, enter the pairing code shown in that account's Actions job log in WhatsApp → Linked devices → Link with phone number.
+6. On the first run for each number, enter the pairing code shown in the single Actions job log in WhatsApp → Linked devices → Link with phone number.
 
-### Multiple WhatsApp accounts
+### Multiple WhatsApp accounts in one Actions run
 
-- Each selected account runs in its own parallel GitHub Actions job with its own Baileys process and encrypted session artifact.
-- Sessions are stored independently by phone number. Selecting account 2 does not load or overwrite account 1's session.
-- Choose `all` to start every configured account, or enter indexes such as `1` or `1,3` to start selected accounts.
-- Add or remove numbers in `BOT_NUMBERS` without editing the workflow. Maximum 20 configured accounts.
-- Separate workflow runs are serialized to avoid two runs competing for the same account. Accounts selected together run in parallel; one account failing does not cancel the others.
-- For backwards compatibility, the old single-number `BOT_NUMBER` setting is still accepted if `BOT_NUMBERS` is absent.
+- One GitHub Actions workflow run starts one Ubuntu runner and one supervisor process. Each selected WhatsApp number runs as its own independent Node.js child process inside that same job.
+- Choose `all` to start every configured bot, or indexes such as `1` or `1,2` to choose which bots start initially. Any configured bot can be started later from a running bot using `.rerun 2`; use `.rerun 1` or `.rerun all` to restart other accounts or every account.
+- `.status` shows the state of all configured bot processes. The supervisor commands are owner-only.
+- A bot restart gracefully stops only that bot, flushes its WhatsApp credentials, and starts it again. It does not start another GitHub Actions run and does not intentionally disconnect the other bot processes.
+- Each bot has a separate WhatsApp auth folder, data folder, temporary folder, and encrypted session backup. The optional `OWNER_NUMBER` remains a shared owner for every bot; each bot account is also its own owner.
+- Separate workflow runs are serialized so they cannot compete for the same WhatsApp sessions. The workflow accepts up to 20 configured accounts.
 
 ### Persistent WhatsApp login
 
-Each bot job encrypts its Baileys `auth_info/` directory using AES-256-GCM and uploads only the encrypted archive as an Actions artifact. Each number gets a separate artifact. On the next run, the workflow restores the saved artifact for that selected number.
+The supervisor workflow encrypts each bot's separate Baileys auth directory using AES-256-GCM. The encrypted per-number folders are uploaded together in one Actions artifact. On the next run, the workflow restores each number independently.
 
 - Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret.
 - A new number requires pairing once. Switching back to a previously connected number restores its saved session.
-- The old shared session is migrated only if its decrypted WhatsApp identity matches the selected number.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
 - Losing or replacing the encryption key means saved sessions cannot be decrypted.
 - Session artifacts are retained for 90 days.
@@ -40,7 +39,7 @@ Each bot job encrypts its Baileys `auth_info/` directory using AES-256-GCM and u
 
 ### GitHub-hosted runner limit
 
-GitHub-hosted jobs cannot run forever; each selected account runs for about **5 hours 50 minutes**, then shuts down cleanly and saves its encrypted session. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
+GitHub-hosted jobs cannot run forever; all selected bot processes run together for about **5 hours 50 minutes**, then shut down cleanly and save their encrypted sessions. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
 
 ## Local setup
 

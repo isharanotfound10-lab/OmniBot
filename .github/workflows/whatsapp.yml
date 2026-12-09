@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       accounts:
-        description: "Account numbers from BOT_NUMBERS in settings.txt: all, 1, 2, or 1,2"
+        description: "Accounts to start initially: all, 1, 2, or 1,2. Other configured bots can be started later with .rerun."
         required: true
         default: "all"
         type: string
@@ -18,15 +18,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Select WhatsApp accounts
+  whatsapp:
+    name: OmniBot (single runner, multiple bots)
     runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.select.outputs.matrix }}
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
-      - name: Build account matrix
-        id: select
+
+      - name: Read and validate bot accounts
+        id: config
         env:
           ACCOUNT_SELECTION: ${{ inputs.accounts }}
         shell: bash
@@ -35,6 +35,8 @@ jobs:
           BOT_NUMBERS=""
           BOT_NUMBER=""
           OWNER_NUMBER=""
+          AUTH_METHOD="pairing"
+          PREFIX="."
           while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
             key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -43,115 +45,46 @@ jobs:
               BOT_NUMBERS) BOT_NUMBERS="$value" ;;
               BOT_NUMBER) BOT_NUMBER="$value" ;;
               OWNER_NUMBER) OWNER_NUMBER="$value" ;;
-            esac
-          done < settings.txt
-
-          if [[ -n "$BOT_NUMBERS" ]]; then
-            IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
-          elif [[ -n "$BOT_NUMBER" ]]; then
-            numbers=("$BOT_NUMBER")
-          else
-            echo "::error::Add BOT_NUMBERS (comma-separated) or BOT_NUMBER to settings.txt."
-            exit 1
-          fi
-
-          if [[ "${#numbers[@]}" -gt 20 ]]; then
-            echo "::error::A maximum of 20 WhatsApp accounts can be selected in one workflow run."
-            exit 1
-          fi
-
-          declare -A seen=()
-          for i in "${!numbers[@]}"; do
-            number="$(printf '%s' "${numbers[$i]}" | tr -d '[:space:]')"
-            if [[ ! "$number" =~ ^[0-9]{8,15}$ ]]; then
-              echo "::error::Invalid WhatsApp number at position $((i + 1)); use country code and digits only."
-              exit 1
-            fi
-            if [[ -n "${seen[$number]:-}" ]]; then
-              echo "::error::Duplicate WhatsApp number at position $((i + 1))."
-              exit 1
-            fi
-            seen[$number]=1
-            numbers[$i]="$number"
-          done
-
-          selection="$(printf '%s' "${ACCOUNT_SELECTION:-all}" | tr -d '[:space:]')"
-          selected=()
-          if [[ "$selection" == "all" ]]; then
-            for i in "${!numbers[@]}"; do selected+=("$((i + 1))"); done
-          else
-            IFS=',' read -ra requested <<< "$selection"
-            declare -A selected_seen=()
-            for index in "${requested[@]}"; do
-              if [[ ! "$index" =~ ^[1-9][0-9]*$ ]] || (( index > ${#numbers[@]} )); then
-                echo "::error::Invalid account selection '$index'. Choose all or indexes from 1 to ${#numbers[@]}."
-                exit 1
-              fi
-              if [[ -n "${selected_seen[$index]:-}" ]]; then
-                echo "::error::Account $index was selected more than once."
-                exit 1
-              fi
-              selected_seen[$index]=1
-              selected+=("$index")
-            done
-          fi
-
-          include='[]'
-          for index in "${selected[@]}"; do
-            number="${numbers[$((index - 1))]}"
-            # Each bot account is automatically an owner; OWNER_NUMBER is shared.
-            row="$(jq -cn --arg index "$index" --arg number "$number" --arg sharedOwner "$OWNER_NUMBER" \
-              '{index: ($index|tonumber), number: $number, sharedOwner: $sharedOwner}')"
-            include="$(jq -cn --argjson current "$include" --argjson row "$row" '$current + [$row]')"
-          done
-
-          matrix="$(jq -cn --argjson include "$include" '{include: $include}')"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "Selected ${#selected[@]} account(s): ${selected[*]}"
-
-  whatsapp:
-    name: OmniBot account ${{ matrix.index }} (${{ matrix.number }})
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      max-parallel: 20
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Load bot configuration for this account
-        shell: bash
-        env:
-          BOT_NUMBER: ${{ matrix.number }}
-          OWNER_NUMBER: ${{ matrix.sharedOwner }}
-        run: |
-          set -euo pipefail
-          AUTH_METHOD="pairing"
-          PREFIX="."
-          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
-            key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            [[ -z "$key" || "$key" == \\#* ]] && continue
-            case "$key" in
               AUTH_METHOD) AUTH_METHOD="$value" ;;
               PREFIX) PREFIX="$value" ;;
             esac
           done < settings.txt
-          if [[ ! "$AUTH_METHOD" =~ ^(qr|pairing|both)$ ]]; then
-            echo "::error::AUTH_METHOD in settings.txt must be qr, pairing, or both."
-            exit 1
+          if [[ -n "$BOT_NUMBERS" ]]; then IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          elif [[ -n "$BOT_NUMBER" ]]; then numbers=("$BOT_NUMBER")
+          else echo "::error::Set BOT_NUMBERS in settings.txt."; exit 1; fi
+          if (( ${#numbers[@]} > 20 )); then echo "::error::Maximum 20 bot accounts."; exit 1; fi
+          declare -A seen=()
+          normalized=()
+          for i in "${!numbers[@]}"; do
+            number="$(printf '%s' "${numbers[$i]}" | tr -d '[:space:]')"
+            if [[ ! "$number" =~ ^[0-9]{8,15}$ ]]; then echo "::error::Invalid phone number at account $((i+1))."; exit 1; fi
+            if [[ -n "${seen[$number]:-}" ]]; then echo "::error::Duplicate phone number: $number"; exit 1; fi
+            seen[$number]=1
+            normalized+=("$number")
+          done
+          if [[ ! "$AUTH_METHOD" =~ ^(qr|pairing|both)$ ]]; then echo "::error::AUTH_METHOD must be qr, pairing, or both."; exit 1; fi
+          selection="$(printf '%s' "${ACCOUNT_SELECTION:-all}" | tr -d '[:space:]')"
+          if [[ "$selection" == "all" ]]; then
+            selected="$(seq -s, 1 "${#normalized[@]}")"
+          else
+            IFS=',' read -ra requested <<< "$selection"
+            declare -A selected_seen=()
+            for index in "${requested[@]}"; do
+              if [[ ! "$index" =~ ^[1-9][0-9]*$ ]] || (( index > ${#normalized[@]} )); then echo "::error::Invalid account selection '$index'."; exit 1; fi
+              if [[ -n "${selected_seen[$index]:-}" ]]; then echo "::error::Duplicate account selection '$index'."; exit 1; fi
+              selected_seen[$index]=1
+            done
+            selected="$(IFS=,; echo "${requested[*]}")"
           fi
+          numbers_csv="$(IFS=,; echo "${normalized[*]}")"
           {
-            echo "BOT_NUMBER=$BOT_NUMBER"
-            echo "SESSION_ARTIFACT_NAME=omnibot-session-$BOT_NUMBER"
-            echo "PAIRING_PHONE_NUMBER=$BOT_NUMBER"
+            echo "BOT_NUMBERS=$numbers_csv"
             echo "OWNER_NUMBER=$OWNER_NUMBER"
             echo "AUTH_METHOD=$AUTH_METHOD"
             echo "PREFIX=$PREFIX"
-            echo "LOG_LEVEL=info"
-            echo "OMNIBOT_SESSION_VALID_MARKER=$RUNNER_TEMP/omnibot-session-valid"
+            echo "OMNIBOT_START_ACCOUNTS=$selected"
           } >> "$GITHUB_ENV"
+          echo "Configured ${#normalized[@]} account(s); initially starting: $selected"
 
       - name: Check session encryption key
         env:
@@ -166,16 +99,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install bot dependencies
+
+      - name: Install bot and downloader dependencies
         run: |
           npm install --no-audit --no-fund
           python -m pip install -r requirements-download.txt
 
-      - name: Restore this account's encrypted WhatsApp session
-        id: restore-session
+      - name: Restore encrypted WhatsApp sessions
         env:
           GH_TOKEN: ${{ github.token }}
           SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
@@ -183,55 +117,51 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p auth_info
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
           mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
-          restored=false
-          invalidated=false
+          declare -A restored=()
+          declare -A invalidated=()
           for run_id in "${run_ids[@]}"; do
-            restore_dir="$RUNNER_TEMP/omnibot-session"
-            rm -rf "$restore_dir"
-            mkdir -p "$restore_dir"
-            if gh run download "$run_id" --name "$SESSION_ARTIFACT_NAME" --dir "$restore_dir" >/dev/null 2>&1; then
-              if [ -f "$restore_dir/session.invalid" ]; then
-                echo "::warning::The latest saved session was rejected by WhatsApp. A fresh pairing is required; older backups will not be reused."
-                invalidated=true
-                break
-              fi
-              if [ -f "$restore_dir/session.enc" ]; then
-                node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
-                echo "Restored saved WhatsApp login for account ${{ matrix.index }}."
-                restored=true
-                break
-              fi
+            unified="$RUNNER_TEMP/restore-unified-$run_id"
+            rm -rf "$unified"; mkdir -p "$unified"
+            if gh run download "$run_id" --name omnibot-sessions --dir "$unified" >/dev/null 2>&1; then
+              for number in "${numbers[@]}"; do
+                [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
+                folder="$unified/$number"
+                if [ -f "$folder/session.invalid" ]; then invalidated[$number]=1; continue; fi
+                if [ -f "$folder/session.enc" ]; then
+                  mkdir -p "auth_info/$number"
+                  node scripts/session-store.js decrypt "$folder/session.enc" "auth_info/$number"
+                  restored[$number]=1
+                  echo "Restored saved login for account $number."
+                fi
+              done
             fi
-            rm -rf "$restore_dir"
-            mkdir -p "$restore_dir"
-            if gh run download "$run_id" --name omnibot-session --dir "$restore_dir" >/dev/null 2>&1; then
-              if [ -f "$restore_dir/session.invalid" ]; then
-                echo "::warning::The latest shared session was invalidated; older backups will not be reused."
-                invalidated=true
-                break
-              fi
-              if [ -f "$restore_dir/session.enc" ]; then
-                node scripts/session-store.js decrypt "$restore_dir/session.enc" auth_info
-                saved_number=""
-                if [ -f auth_info/creds.json ]; then
-                  saved_number="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const c = JSON.parse(readFileSync("auth_info/creds.json", "utf8")); const m = String(c.me?.id ?? "").match(/^([0-9]+)/); process.stdout.write(m?.[1] ?? "");')"
+            for number in "${numbers[@]}"; do
+              [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
+              legacy="$RUNNER_TEMP/restore-$number-$run_id"
+              rm -rf "$legacy"; mkdir -p "$legacy"
+              if gh run download "$run_id" --name "omnibot-session-$number" --dir "$legacy" >/dev/null 2>&1; then
+                if [ -f "$legacy/session.invalid" ]; then invalidated[$number]=1
+                elif [ -f "$legacy/session.enc" ]; then
+                  mkdir -p "auth_info/$number"
+                  node scripts/session-store.js decrypt "$legacy/session.enc" "auth_info/$number"
+                  restored[$number]=1
+                  echo "Restored legacy saved login for account $number."
                 fi
-                if [ "$saved_number" = "$BOT_NUMBER" ]; then
-                  echo "Migrated existing WhatsApp session for account ${{ matrix.index }}."
-                  restored=true
-                  break
-                fi
-                rm -rf auth_info
               fi
+            done
+            all_done=true
+            for number in "${numbers[@]}"; do
+              if [[ -z "${restored[$number]:-}" && -z "${invalidated[$number]:-}" ]]; then all_done=false; fi
+            done
+            [[ "$all_done" == true ]] && break
+          done
+          for number in "${numbers[@]}"; do
+            if [[ -n "${invalidated[$number]:-}" ]]; then echo "::warning::Account $number has an invalidated session and needs fresh pairing."
+            elif [[ -z "${restored[$number]:-}" ]]; then echo "No saved session for account $number; pairing may be required."
             fi
           done
-          if [ "$restored" = false ]; then
-            echo "No usable saved session for account ${{ matrix.index }}; fresh pairing may be required."
-          fi
-          if [ "$invalidated" = true ]; then
-            echo "Previous session invalidation marker found. Starting with empty auth."
-          fi
 
       - name: Restore bundled Playwright and Chromium
         env:
@@ -254,95 +184,56 @@ jobs:
             python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
           fi
 
-      - name: Run OmniBot (graceful cancellation and fresh-pair recovery)
-        id: start-bot
+      - name: Run all selected bots under one supervisor
+        id: supervisor
         shell: bash
         run: |
           set +e
-          MARKER="$RUNNER_TEMP/omnibot-session-valid"
-          rm -f "$MARKER"
-          BOT_PID=""
-          cancel_requested=0
-
-          forward_cancel() {
-            cancel_requested=1
-            echo "Cancellation requested. Sending SIGINT to OmniBot so it can flush credentials."
-            if [[ -n "$BOT_PID" ]]; then kill -INT "$BOT_PID" 2>/dev/null || true; fi
-          }
-          trap forward_cancel INT TERM
-
-          run_bot() {
-            timeout --signal=INT --kill-after=30s 350m npm start &
-            BOT_PID=$!
-            while :; do
-              wait "$BOT_PID"
-              result=$?
-              # A trapped cancellation can interrupt Bash wait before timeout
-              # has finished forwarding SIGINT to the Node process. Keep waiting.
-              if ! kill -0 "$BOT_PID" 2>/dev/null; then break; fi
-            done
-            BOT_PID=""
-            return "$result"
-          }
-
-          run_bot
+          mkdir -p "$RUNNER_TEMP"
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          for number in "${numbers[@]}"; do
+            rm -f "$RUNNER_TEMP/omnibot-$number-valid" "$RUNNER_TEMP/omnibot-$number-invalid"
+          done
+          timeout --signal=INT --kill-after=30s 350m node scripts/bot-supervisor.js
           status=$?
-
-          # Exit code 42 is emitted only when Baileys reports loggedOut/401.
-          # The connection handler has already removed the rejected auth folder.
-          if [[ "$status" -eq 42 ]]; then
-            echo "WhatsApp rejected the saved session. Starting again with empty auth to generate a new pairing code."
-            echo "session_invalid=true" >> "$GITHUB_OUTPUT"
-            rm -rf auth_info
-            rm -f "$MARKER"
-            run_bot
-            status=$?
-          fi
-
-          if [[ -f "$MARKER" ]]; then
-            echo "session_valid=true" >> "$GITHUB_OUTPUT"
-            echo "A connected WhatsApp session is ready for encrypted backup."
-          else
-            echo "session_valid=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No successfully connected session is available to back up."
-          fi
-
-          if [[ "$status" -eq 124 || "$status" -eq 130 || "$status" -eq 143 || "$cancel_requested" -eq 1 ]]; then
-            echo "OmniBot stopped at a timeout or cancellation checkpoint; cleanup steps will save the valid session if one exists."
+          if [[ "$status" -eq 124 || "$status" -eq 130 || "$status" -eq 143 ]]; then
+            echo "Supervisor reached its graceful shutdown checkpoint."
             exit 0
           fi
           exit "$status"
 
-      - name: Prepare encrypted session backup or invalidation marker
-        id: prepare-session
-        if: always() && steps.restore-session.outcome == 'success'
+      - name: Prepare encrypted session backups
+        if: always()
         env:
           SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          backup_dir="$RUNNER_TEMP/session-backup"
-          rm -rf "$backup_dir"
-          mkdir -p "$backup_dir"
+          backup="$RUNNER_TEMP/session-backup"
+          rm -rf "$backup"; mkdir -p "$backup"
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          for number in "${numbers[@]}"; do
+            mkdir -p "$backup/$number"
+            valid="$RUNNER_TEMP/omnibot-$number-valid"
+            invalid="$RUNNER_TEMP/omnibot-$number-invalid"
+            if [ -f "$valid" ] && [ -d "auth_info/$number" ]; then
+              node scripts/session-store.js encrypt "auth_info/$number" "$backup/$number/session.enc"
+              echo "Encrypted connected session for $number."
+            elif [ -f "$invalid" ]; then
+              touch "$backup/$number/session.invalid"
+              echo "::warning::Saved invalidation marker for $number; previous rejected session will not be restored."
+            else
+              rmdir "$backup/$number" 2>/dev/null || true
+              echo "No newly validated session for $number; leaving its previous artifact untouched."
+            fi
+          done
+          find "$backup" -mindepth 1 -maxdepth 1 -type d -empty -delete
 
-          if [ -f "$RUNNER_TEMP/omnibot-session-valid" ] && [ "${{ steps.start-bot.outputs.session_valid }}" = "true" ]; then
-            node scripts/session-store.js encrypt auth_info "$backup_dir/session.enc"
-            echo "backup_ready=true" >> "$GITHUB_OUTPUT"
-            echo "Encrypted the latest connected WhatsApp session."
-          elif [ "${{ steps.start-bot.outputs.session_invalid }}" = "true" ]; then
-            touch "$backup_dir/session.invalid"
-            echo "backup_ready=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::Saved an invalidation marker so future runs cannot restore the rejected session."
-          else
-            echo "No valid connected session or logout marker is available; leaving the previous backup untouched."
-            echo "backup_ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save encrypted session backup
-        if: always() && steps.prepare-session.outputs.backup_ready == 'true'
+      - name: Save encrypted WhatsApp sessions
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.SESSION_ARTIFACT_NAME }}
+          name: omnibot-sessions
           path: ${{ runner.temp }}/session-backup/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 90
