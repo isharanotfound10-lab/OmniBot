@@ -20,6 +20,8 @@ The bot number and normal configuration live in `settings.txt`; the encryption k
 
 At **5 hours 40 minutes**, the workflow sends OmniBot a graceful interrupt, encrypts the Baileys `auth_info/` directory using AES-256-GCM, and uploads only the encrypted archive as a GitHub Actions artifact. Only after that upload succeeds does it automatically queue the next `OmniBot WhatsApp` workflow run. The next run downloads and decrypts the latest saved artifact automatically. This creates a continuous restart cycle without requiring you to manually cancel or restart the workflow.
 
+If OmniBot exits unexpectedly, the workflow still attempts to encrypt and upload the session, then queues a recovery run after a successful upload. To avoid an endless crash loop, it allows up to **3 consecutive unexpected-crash recovery attempts**; a normal 5h40m cycle resets that counter. If the session cannot be saved or the retry limit is reached, automatic restarting stops and you can start the workflow manually.
+
 - Generate the key once per fork and keep the same `SESSION_ENCRYPTION_KEY` secret for every run.
 - The plain `auth_info/` directory is ignored by Git and is never committed.
 - If you lose or replace the key, the old session cannot be decrypted and you will need to pair again.
