@@ -94,7 +94,7 @@ async function startBot(bot) {
   };
   bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   const child = bot.child;
-  const prefix = `[Bot ${bot.index} ${bot.number}] `;
+  const logPrefix = `[Bot ${bot.index} ${bot.number}] `;
   for (const stream of [child.stdout, child.stderr]) {
     let pending = "";
     stream.setEncoding("utf8");
@@ -102,13 +102,13 @@ async function startBot(bot) {
       pending += chunk;
       const lines = pending.split("\n");
       pending = lines.pop() || "";
-      for (const line of lines) console.log(prefix + line);
+      for (const line of lines) console.log(logPrefix + line);
     });
-    stream.on("end", () => { if (pending) console.log(prefix + pending); });
+    stream.on("end", () => { if (pending) console.log(logPrefix + pending); });
   }
   child.once("error", error => {
     bot.status = "failed to spawn";
-    console.error(prefix + error.message);
+    console.error(logPrefix + error.message);
   });
   bot.status = "running";
   console.log(`[supervisor] Started Bot ${bot.index} (${bot.number}), PID ${child.pid}`);
