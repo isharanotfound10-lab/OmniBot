@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_downloader.py", import.meta.url));
 const MAX_VIDEO_BYTES = 2_000_000_000;
@@ -62,11 +63,14 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a selected Rule34Video video quality",
-  async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender }) {
-    const input = args.join(" ").trim();
+  async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender, msg }) {
+    const rawInput = args.join(" ").trim();
+    // The shared reply router prefixes numbered menu replies with "reply".
+    const input = rawInput.replace(/^reply\s+/i, "").trim();
     const url = extractUrl(input);
     const key = `${chat}:${senderJid || sender}`;
-    const existing = pending.get(key);
+    const replyKey = sessionKey({ msg }, key);
+    const existing = pending.get(replyKey);
 
     if (url) {
       let parsed;
@@ -83,7 +87,7 @@ export default {
         if (!options.length) throw new Error("The downloader returned no quality options.");
         const prompt = await reply("🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
           "\n\nReply only with the number (1, 2, 3 or 4). This selection expires in 15 minutes.");
-        pending.set(key, { url, options, promptKey: prompt?.key, createdAt: Date.now() });
+        storeSession(pending, key, prompt?.key, { url, options, promptKey: prompt?.key, createdAt: Date.now() });
         return prompt;
       } catch (error) {
         return reply("❌ Could not load Rule34Video download options.\n" + String(error.message).slice(0, 800));
@@ -97,14 +101,14 @@ export default {
       }
       const selected = existing.options[Number(selection) - 1];
       if (!selected) return reply("❌ That quality number is not available in this menu.");
-      pending.delete(key);
+      pending.delete(replyKey);
       return this.download({
         url: existing.url, selected, promptKey: existing.promptKey,
         reply, sock, chat, config
       });
     }
 
-    if (existing) pending.delete(key);
+    if (existing) pending.delete(replyKey);
     return reply("ℹ️ Send a Rule34Video video link first.");
   },
 
