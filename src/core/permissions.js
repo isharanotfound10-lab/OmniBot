@@ -1,5 +1,6 @@
-export function isOwner(sender, ownerNumber) {
-  if (!ownerNumber) return false;
+export function isOwner(sender, ownerNumbers) {
+  if (!ownerNumbers) return false;
   const normalized = String(sender || "").replace(/\D/g, "");
-  return normalized === ownerNumber;
+  const owners = Array.isArray(ownerNumbers) ? ownerNumbers : [ownerNumbers];
+  return owners.some(owner => normalized === String(owner || "").replace(/\D/g, ""));
 }
