@@ -87,7 +87,7 @@ def post_tags(post: dict) -> list[str]:
 
 
 def search(query: str):
-    tags = [part.strip().replace("_", " ") for part in re.split(r"[|,]", query) if part.strip()]
+    tags = [part.strip().replace("_", " ") for part in re.split(r"[|,\\s]+", query) if part.strip()]
     if not tags:
         raise ValueError("Enter at least one search tag.")
     if any(tag.lower() in BLOCKED_TAGS for tag in tags):
