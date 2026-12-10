@@ -24,6 +24,6 @@ jobs:
       - name: Syntax check
         run: npm run check
       - name: Python downloader syntax check
-        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py scripts/hentai2read_search.py scripts/rule34video_search.py
+        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py scripts/hentai2read_search.py scripts/rule34video_search.py scripts/rule34world.py
       - name: Unit tests
         run: npm test
