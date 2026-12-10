@@ -1,6 +1,7 @@
 import { isOwner } from "./permissions.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { requestSupervisor } from "./supervisor-client.js";
 
 async function getSettings(dataDir) {
   try { return JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")); }
@@ -18,10 +19,11 @@ function getQuotedText(message) {
   return quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.videoMessage?.caption || quoted?.documentMessage?.caption || "";
 }
 
-function matchesOwnerNumber(jid, ownerNumber) {
-  if (!jid || !ownerNumber) return false;
+function matchesOwnerNumber(jid, ownerNumbers) {
+  if (!jid || !ownerNumbers) return false;
   const number = String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
-  return number === String(ownerNumber).replace(/\D/g, "");
+  const owners = Array.isArray(ownerNumbers) ? ownerNumbers : [ownerNumbers];
+  return owners.some(owner => number === String(owner || "").replace(/\D/g, ""));
 }
 
 export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger }) {
@@ -33,49 +35,57 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const senderJid = msg.key.participant || (msg.key?.fromMe ? sock.user?.id : chat) || chat;
       const sender = senderJid.split("@")[0].split(":")[0];
       const owner = Boolean(msg.key?.fromMe) ||
-        isOwner(sender, config.ownerNumber) ||
-        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.id, config.ownerNumber) ||
-        matchesOwnerNumber(sock.user?.lid, config.ownerNumber);
+        isOwner(sender, config.ownerNumbers) ||
+        matchesOwnerNumber(msg.key?.participantAlt, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.id, config.ownerNumbers) ||
+        matchesOwnerNumber(sock.user?.lid, config.ownerNumbers);
       if (msg.key?.fromMe && !owner) continue;
 
       let text = getText(msg);
       const settings = await getSettings(config.dataDir);
       const activePrefix = settings.prefix || config.prefix;
 
-      // Interpret downloader selections only when they reply to the matching bot menu.
+      // Route selections using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
-      if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "r34 reply " + text.trim();
-      } else if (owner && /^\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*$/.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*filter selection/i.test(quotedText)) {
-        text = activePrefix + "r34 reply " + text.trim();
-      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Hentai2Read\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "h2r reply " + text.trim();
-      } else if (owner && /^(?:next|\d+)$/i.test(text.trim()) &&
-          /Hitomi\.la\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "hitomi reply " + text.trim();
-      } else if (owner && /^\d+$/.test(text.trim()) &&
-          /XAnime\s*[—-]\s*search results/i.test(quotedText)) {
-        text = activePrefix + "xanime reply " + text.trim();
-      } else if (owner && /^[1-4]$/.test(text.trim()) &&
-          /Rule34Video\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "r34dl " + text.trim();
-      } else if (owner && /^\d+$/.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
-      } else if (owner && /^(?:all|all episodes|all eps|\d+(?:[\s,]+\d+)*)$/i.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose an episode/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
-      } else if (owner && /^(?:480p|720p|1080p)$/i.test(text.trim()) &&
-          /XAnime\s*[—-]\s*choose a quality/i.test(quotedText)) {
-        text = activePrefix + "xanimedl reply " + text.trim();
+      const selection = text.trim();
+      const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
+      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
+      if (owner && (numeric || xAnimeSpecial)) {
+        const routes = [
+          [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
+          [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
+          [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
+          [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
+          [/XAnime\s*[—-]\s*search results/i, "xanime"],
+          [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
+        ];
+        const route = routes.find(([pattern]) => pattern.test(quotedText));
+        if (route) text = activePrefix + route[1] + " reply " + selection;
       }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
+
+      const control = text.slice(activePrefix.length).trim().match(/^(rerun|status)(?:\s+(\S+))?$/i);
+      if (control) {
+        if (!owner) continue;
+        const action = control[1].toLowerCase();
+        const target = control[2] || "";
+        if (action === "rerun" && !target) {
+          await sock.sendMessage(chat, { text: "Use *" + activePrefix + "rerun 1*, *" + activePrefix + "rerun 2*, or *" + activePrefix + "rerun all*." }, { quoted: msg });
+          continue;
+        }
+        try {
+          await sock.sendMessage(chat, { react: { text: "👀", key: msg.key } });
+        } catch (error) {
+          logger.warn({ err: error }, "Could not react to supervisor command");
+        }
+        const result = await requestSupervisor(action, target);
+        await sock.sendMessage(chat, { text: (result.ok ? "✅ " : "❌ ") + result.message }, { quoted: msg });
+        continue;
+      }
+
       const isGroup = chat.endsWith("@g.us");
       const limited = rateLimiter.check(chat + ":" + sender);
       const reply = async (content, options = {}) =>
