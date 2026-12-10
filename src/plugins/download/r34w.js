@@ -29,7 +29,7 @@ function makeMenu(results) {
     ...results.map((item, index) => {
       const formats = (item.formats || []).map(fmt => ({
         "100": "MP4", "101": "720p", "102": "480p", "10": "Image"
-      }[fmt] || fmt).join("/");
+      }[fmt] || fmt)).join("/");
       return (index + 1) + ". " + item.title + " · #" + item.id + (formats ? " · " + formats : "");
     }),
     "",
