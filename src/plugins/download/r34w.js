@@ -27,53 +27,16 @@ function makeMenu(results) {
     "🔎 Rule34.world — search results",
     "",
     ...results.map((item, index) => {
-      const formats = item.formats?.map(fmt => ({ "100": "MP4", "101": "720p", "102": "480p", "10": "Image" }[fmt])).join("/");
+      const formats = (item.formats || []).map(fmt => ({
+        "100": "MP4", "101": "720p", "102": "480p", "10": "Image"
+      }[fmt] || fmt).join("/");
       return (index + 1) + ". " + item.title + " · #" + item.id + (formats ? " · " + formats : "");
     }),
     "",
     "Reply with a result number to open its download options.",
     "This selection expires in 20 minutes."
   ];
-  return lines.join("\\n").slice(0, 1000);
-}mport { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { sessionKey, storeSession } from "../../core/reply-session.js";
-
-const scriptPath = fileURLToPath(new URL("../../../scripts/rule34world.py", import.meta.url));
-const pending = new Map();
-const active = new Set();
-const TTL = 20 * 60 * 1000;
-
-function runHelper(query) {
-  return new Promise((resolve, reject) => {
-    const child = spawn("python3", [scriptPath, "search", query], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
-    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
-    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-    child.on("error", reject);
-    child.on("close", code => {
-      if (code !== 0) return reject(new Error((stderr || "Rule34.world search failed").trim()));
-      try { resolve(JSON.parse(stdout)); }
-      catch { reject(new Error("Rule34.world returned invalid search data.")); }
-    });
-  });
-}
-
-function makeMenu(results) {
-  const lines = [
-    "🔎 Rule34.world — search results",
-    "",
-    ...results.map((item, index) => {
-      const tags = item.tags?.slice(0, 5).join(", ");
-      const formats = item.formats?.map(fmt => ({ "100": "MP4", "101": "720p", "102": "480p", "10": "Image" }[fmt])).join(" / ");
-      return (index + 1) + ". " + item.title + " · #" + item.id +
-        (formats ? "\n   " + formats : "") + (tags ? "\n   " + tags : "");
-    }),
-    "",
-    "Reply with a result number to open its download options.",
-    "This selection expires in 20 minutes."
-  ];
-  return lines.join("\n").slice(0, 4000);
+  return lines.join("\n").slice(0, 1000);
 }
 
 export default {
@@ -96,7 +59,9 @@ export default {
       const answer = args.slice(1).join(" ").trim();
       if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number.");
       const index = Number(answer) - 1;
-      if (index < 0 || index >= current.results.length) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+      if (index < 0 || index >= current.results.length) {
+        return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+      }
       const selected = current.results[index];
       const downloader = plugins?.find(plugin => plugin.name === "r34dl");
       if (!downloader) return reply("❌ The shared .r34dl downloader is not loaded.");
