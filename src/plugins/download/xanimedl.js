@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/xanime_downloader.py", import.meta.url));
 const MAX_VIDEO_BYTES = 2_000_000_000;
@@ -94,11 +95,12 @@ export default {
 
     const input = args.join(" ").trim();
     const key = selectionKey(chat, senderJid, sender);
-    const existing = pending.get(key);
+    const replyKey = sessionKey({ msg }, key);
+    const existing = pending.get(replyKey);
 
     if (args[0]?.toLowerCase() === "reply") {
       if (!existing || Date.now() - existing.createdAt > PENDING_TTL) {
-        pending.delete(key);
+        pending.delete(replyKey);
         return reply("⌛ That XAnime selection expired. Send the episode link again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
@@ -122,7 +124,7 @@ export default {
 
         const qualities = sharedQualities(selectedEpisodes);
         if (!qualities.length) {
-          pending.delete(key);
+          pending.delete(replyKey);
           return reply("❌ No supported quality (480p, 720p or 1080p) is available across that selection.");
         }
         if (!qualities.length) return reply("❌ No supported quality is available for that selection.");
@@ -135,7 +137,8 @@ export default {
         // Start a fresh quality-selection message. This same message becomes
         // the live download/upload status message after a quality is chosen.
         const prompt = await reply(qualityMenu(qualities, allMode));
-        pending.set(key, {
+        pending.delete(replyKey);
+        storeSession(pending, key, prompt?.key, {
           ...existing,
           stage: "quality",
           selectedEpisodes,
@@ -158,7 +161,7 @@ export default {
             existing.qualities.map((_, index) => index + 1).join(", ") +
             (existing.qualities.length > 1 ? " or " + existing.qualities.length : "") + ".");
         }
-        pending.delete(key);
+        pending.delete(replyKey);
         return this.downloadAll({
           episodes: existing.selectedEpisodes,
           quality,
@@ -188,7 +191,7 @@ export default {
 
     if (active.has(key)) return reply("⏳ An XAnime download is already running for you.");
     active.add(key);
-    pending.delete(key);
+    pending.delete(replyKey);
     try {
       const status = await reply("🔎 XAnime — reading the Episodes and Downloads sections…");
       const result = await runPython([url, "--inspect"]);
@@ -201,7 +204,7 @@ export default {
       const episodes = data.episodes;
       const commonQualities = (data.common_qualities || [])
         .filter(q => ["480p", "720p", "1080p"].includes(q));
-      pending.set(key, {
+      storeSession(pending, key, status?.key, {
         stage: "episode",
         url,
         episodes,
