@@ -177,7 +177,7 @@ class BrowserRedirectSession(requests.Session):
 
 def safe_download_filename(name: str) -> str:
     name = Path(name or "download.bin").name
-    name = re.sub(r'[\\\\/:*?"<>|\\x00-\\x1f]', "_", name).strip(" .")
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
     return name[:180] or "download.bin"
 
 
