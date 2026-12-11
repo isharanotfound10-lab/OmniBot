@@ -253,8 +253,9 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                     else:
                         probe.close()
                 except Exception:
+                    # A failed probe is not fatal; retry with a plain full GET below.
+                    range_supported = False
                     probe.close()
-                    raise
                 finally:
                     if not range_supported:
                         probe.close()
@@ -342,6 +343,15 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                             destination = renamed
                 finally:
                     shutil.rmtree(temp_dir, ignore_errors=True)
+            else:
+                # Range support is absent or inconsistent: use a clean normal GET.
+                kind = download_single_response(session, url, destination)
+                if kind == "text/html":
+                    filename = html_filename(filename)
+                    renamed = output_dir / filename
+                    if renamed != destination:
+                        destination.rename(renamed)
+                        destination = renamed
 
         size = destination.stat().st_size
         if not size:
