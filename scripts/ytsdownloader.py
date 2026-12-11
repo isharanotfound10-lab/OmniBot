@@ -43,7 +43,10 @@ def open_preview(page, url: str, timeout_ms: int) -> dict:
     submit = form.locator('button[type="submit"]').first
     submit.click(no_wait_after=True)
 
-    preview = page.locator(".downloader-preview")
+    # The site keeps a hidden placeholder preview in the DOM alongside the
+    # active result. Restrict the locator to visible previews to avoid strict
+    # mode failures, then scope preview metadata to that active element.
+    preview = page.locator(".downloader-preview:visible").last
     try:
         preview.wait_for(state="visible", timeout=timeout_ms)
     except PlaywrightTimeoutError as error:
@@ -58,8 +61,8 @@ def open_preview(page, url: str, timeout_ms: int) -> dict:
             f"visible alerts: {alert}; page text: {excerpt}"
         ) from error
 
-    title = page.locator(".downloader-preview__title").first.inner_text().strip()
-    sublines = page.locator(".downloader-preview__sub").all_inner_texts()
+    title = preview.locator(".downloader-preview__title").first.inner_text().strip()
+    sublines = preview.locator(".downloader-preview__sub").all_inner_texts()
     formats = []
     for button in page.locator(".downloader-formats .format-tile").all():
         label = (button.get_attribute("aria-label") or button.inner_text()).strip()
