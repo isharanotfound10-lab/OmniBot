@@ -321,76 +321,96 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
 
                 def fetch_range(item: tuple[int, int]) -> tuple[int, Path]:
                     begin, finish = item
-                    last_error = None
-                    for attempt in range(2):
-                        local = make_session()
-                        if referer:
-                            local.headers["Referer"] = referer
+                    local = make_session()
+                    if referer:
+                        local.headers["Referer"] = referer
+                    try:
+                        part_response = request_with_retry(
+                            local, url, headers={"Range": f"bytes={begin}-{finish}"},
+                            stream=True, timeout=(20, 180), allow_redirects=True
+                        )
                         try:
-                            part_response = request_with_retry(
-                                local, url, headers={"Range": f"bytes={begin}-{finish}"},
-                                stream=True, timeout=(20, 180), allow_redirects=True
-                            )
-                            try:
-                                part_response.raise_for_status()
-                                validate_response_urls(part_response)
-                                expected = f"bytes {begin}-{finish}/{total}"
-                                actual = part_response.headers.get("Content-Range", "").strip()
-                                if (part_response.status_code != 206 or
-                                        actual.lower() != expected.lower()):
-                                    raise RuntimeError(
-                                        "The server did not consistently honor byte-range requests."
-                                    )
-                                part_path = temp_dir / f"{begin:016d}.part"
-                                written = 0
-                                with part_path.open("wb") as output:
-                                    for block in part_response.iter_content(1024 * 1024):
-                                        if block:
-                                            output.write(block)
-                                            written += len(block)
-                                if written != finish - begin + 1:
-                                    raise RuntimeError("A parallel download segment was incomplete.")
-                                return begin, part_path
-                            finally:
-                                part_response.close()
-                        except Exception as exc:
-                            last_error = exc
-                            if attempt == 0:
-                                continue
+                            part_response.raise_for_status()
+                            validate_response_urls(part_response)
+                            expected = f"bytes {begin}-{finish}/{total}"
+                            actual = part_response.headers.get("Content-Range", "").strip()
+                            if (part_response.status_code != 206 or
+                                    actual.lower() != expected.lower()):
+                                raise RuntimeError(
+                                    "The server did not consistently honor byte-range requests."
+                                )
+                            part_path = temp_dir / f"{begin:016d}.part"
+                            written = 0
+                            with part_path.open("wb") as output:
+                                for block in part_response.iter_content(1024 * 1024):
+                                    if block:
+                                        output.write(block)
+                                        written += len(block)
+                            if written != finish - begin + 1:
+                                part_path.unlink(missing_ok=True)
+                                raise RuntimeError("A parallel download segment was incomplete.")
+                            return begin, part_path
                         finally:
-                            local.close()
-                    raise RuntimeError(f"Parallel segment failed: {last_error}")
+                            part_response.close()
+                    finally:
+                        local.close()
 
                 try:
-                    completed = []
-                    done = 0
-                    with concurrent.futures.ThreadPoolExecutor(
-                        max_workers=min(connections, len(ranges))
-                    ) as pool:
-                        futures = [pool.submit(fetch_range, item) for item in ranges]
-                        for future in concurrent.futures.as_completed(futures):
-                            begin, part_path = future.result()
-                            completed.append((begin, part_path))
-                            done += part_path.stat().st_size
-                            emit_progress(done, total)
+                    # Keep successful chunks on disk. If a host starts returning
+                    # 429/503 under load, retry only the failed chunks with fewer
+                    # simultaneous connections instead of throwing away progress.
+                    completed = {}
+                    pending = list(ranges)
+                    workers = min(connections, len(ranges))
+                    max_rounds = 6
+                    for round_number in range(max_rounds):
+                        if not pending:
+                            break
+                        failed = []
+                        round_done = 0
+                        with concurrent.futures.ThreadPoolExecutor(
+                            max_workers=max(1, workers)
+                        ) as pool:
+                            future_items = {
+                                pool.submit(fetch_range, item): item for item in pending
+                            }
+                            for future in concurrent.futures.as_completed(future_items):
+                                item = future_items[future]
+                                try:
+                                    begin, part_path = future.result()
+                                    completed[begin] = part_path
+                                    round_done += part_path.stat().st_size
+                                    emit_progress(
+                                        sum(path.stat().st_size for path in completed.values()),
+                                        total
+                                    )
+                                except Exception:
+                                    failed.append(item)
+                        pending = failed
+                        if pending:
+                            workers = max(1, workers // 2)
+                            time.sleep(min(8, 2 ** round_number))
 
-                    with destination.open("wb") as output:
-                        for _, part_path in sorted(completed):
-                            with part_path.open("rb") as source:
-                                shutil.copyfileobj(source, output, 1024 * 1024)
-                    if destination.stat().st_size != total:
-                        raise RuntimeError("The assembled file size did not match Content-Range.")
-                except Exception:
-                    # Some hosts advertise or briefly support ranges but fail under
-                    # concurrency. Discard partial output and retry as one clean GET.
-                    destination.unlink(missing_ok=True)
-                    kind = download_single_response(session, url, destination)
-                    if kind == "text/html":
-                        filename = html_filename(filename)
-                        renamed = output_dir / filename
-                        if renamed != destination:
-                            destination.rename(renamed)
-                            destination = renamed
+                    if pending:
+                        # Only use the single-stream fallback after adaptive
+                        # range retries are exhausted; completed chunks are retained
+                        # until the fallback has succeeded.
+                        fallback_path = temp_dir / "fallback.download"
+                        kind = download_single_response(session, url, fallback_path)
+                        if kind == "text/html":
+                            filename = html_filename(filename)
+                            destination = output_dir / filename
+                        shutil.move(str(fallback_path), str(destination))
+                    else:
+                        with destination.open("wb") as output:
+                            for begin, _ in ranges:
+                                part_path = completed[begin]
+                                with part_path.open("rb") as source:
+                                    shutil.copyfileobj(source, output, 1024 * 1024)
+                        if destination.stat().st_size != total:
+                            raise RuntimeError(
+                                "The assembled file size did not match Content-Range."
+                            )
                 finally:
                     shutil.rmtree(temp_dir, ignore_errors=True)
             else:
