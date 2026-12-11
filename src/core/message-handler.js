@@ -52,6 +52,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
       if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
+          [/YouTube\\s*[—-]\\s*choose a quality/i, "yt"],
           [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
           [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
           [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
