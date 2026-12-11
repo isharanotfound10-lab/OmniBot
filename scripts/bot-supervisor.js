@@ -171,6 +171,33 @@ async function restartBot(bot) {
 async function handleCommand(body) {
   const action = String(body.action || "");
   if (action === "status") return { ok: true, message: "🤖 *OmniBot status*\n" + statusText() };
+  if (action === "update") {
+    const token = process.env.GITHUB_TOKEN;
+    const repository = process.env.GITHUB_REPOSITORY;
+    if (!token || !repository) {
+      throw new Error("Self-update is unavailable: the GitHub Actions token is missing.");
+    }
+    const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "x-github-api-version": "2022-11-28"
+      },
+      body: JSON.stringify({ ref: "main", inputs: { accounts: selected.join(",") } })
+    });
+    if (response.status !== 204) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error(`GitHub could not queue the updated run (HTTP ${response.status}). ${detail}`);
+    }
+    console.log("[supervisor] Latest-main workflow run queued for accounts: " + selected.join(","));
+    setTimeout(() => void shutdown("self-update dispatched"), 2500).unref();
+    return {
+      ok: true,
+      message: "🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest main code. No QR or pairing should be needed."
+    };
+  }
   if (action !== "rerun") throw new Error("Unknown supervisor command.");
   const target = String(body.target || "").toLowerCase();
   if (target === "all") {
