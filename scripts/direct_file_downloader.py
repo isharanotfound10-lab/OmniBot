@@ -174,6 +174,180 @@ class BrowserRedirectSession(requests.Session):
         prepared_request.headers["Referer"] = referer
 
 
+
+def safe_download_filename(name: str) -> str:
+    name = Path(name or "download.bin").name
+    name = re.sub(r'[\\\\/:*?"<>|\\x00-\\x1f]', "_", name).strip(" .")
+    return name[:180] or "download.bin"
+
+
+def download_with_browser(url: str, output_dir: Path,
+                          referer: str | None = None) -> dict:
+    """Retry a failed HTTP download through a real headless Chromium navigation."""
+    validate_public_url(url)
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Chromium fallback is unavailable because Playwright is not installed."
+        ) from exc
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    browser = None
+    destination: Path | None = None
+    browser_download = None
+    final_response = None
+    navigation_error = None
+
+    def guard_public_requests(route):
+        # Apply the same SSRF protection to every browser request and redirect,
+        # not just the original URL.
+        try:
+            validate_public_url(route.request.url)
+            route.continue_()
+        except Exception:
+            route.abort()
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"]
+            )
+            context = browser.new_context(
+                accept_downloads=True,
+                user_agent=USER_AGENT,
+                extra_http_headers={
+                    "Accept": "*/*",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    **({"Referer": referer} if referer else {})
+                },
+                service_workers="block"
+            )
+            context.route("**/*", guard_public_requests)
+            page = context.new_page()
+            downloads = []
+            page.on("download", lambda item: downloads.append(item))
+
+            try:
+                final_response = page.goto(
+                    url, wait_until="commit", timeout=90_000
+                )
+            except Exception as exc:
+                # Chromium reports navigation-aborted for a normal attachment
+                # download; the download event is the authoritative signal.
+                navigation_error = exc
+
+            if not downloads:
+                # Some hosts initiate a download only after a browser-style
+                # anchor click, so try that once in the same browser context.
+                try:
+                    page.evaluate(
+                        """target => {
+                            const link = document.createElement('a');
+                            link.href = target;
+                            link.download = '';
+                            link.rel = 'noopener';
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                        }""",
+                        url
+                    )
+                    page.wait_for_event("download", timeout=15_000)
+                except Exception:
+                    pass
+
+            if downloads:
+                browser_download = downloads[0]
+            else:
+                response_type = ""
+                final_url = url
+                if final_response is not None:
+                    response_type = final_response.headers.get("content-type", "")
+                    final_url = final_response.url
+                validate_public_url(final_url)
+                raise RuntimeError(
+                    "Chromium opened the URL but the server did not start a file "
+                    "download. It may have returned a webpage/player instead of "
+                    "a downloadable file."
+                ) from navigation_error
+
+            suggested = safe_download_filename(
+                browser_download.suggested_filename
+            )
+            destination = output_dir / suggested
+            browser_download.save_as(str(destination))
+            failure = browser_download.failure()
+            if failure:
+                raise RuntimeError(f"Chromium download failed: {failure}")
+
+            if not destination.is_file() or destination.stat().st_size == 0:
+                raise RuntimeError("Chromium produced an empty download.")
+
+            sample = destination.open("rb").read(4096)
+            content_type = ""
+            if final_response is not None:
+                content_type = final_response.headers.get("content-type", "")
+            if is_html_response(content_type, sample):
+                if looks_like_media_url(url):
+                    raise RuntimeError(
+                        "Chromium received an HTML page instead of the requested media file."
+                    )
+                suggested = html_filename(suggested)
+                renamed = output_dir / suggested
+                if renamed != destination:
+                    destination.rename(renamed)
+                    destination = renamed
+                content_type = "text/html"
+            elif not content_type:
+                content_type = "application/octet-stream"
+
+            size = destination.stat().st_size
+            return {
+                "path": str(destination.resolve()),
+                "filename": destination.name,
+                "size": size,
+                "mimetype": content_type.split(";", 1)[0].strip()
+                    or "application/octet-stream"
+            }
+    except Exception:
+        if destination is not None:
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    finally:
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:
+                pass
+
+
+def download_with_fallback(url: str, output_dir: Path,
+                           connections: int = MAX_CONNECTIONS,
+                           referer: str | None = None) -> dict:
+    """Use the fast requests downloader first; retry with Chromium on failure."""
+    try:
+        return download(url, output_dir, connections, referer)
+    except Exception as normal_error:
+        print(
+            "BROWSER_FALLBACK:Normal download failed; retrying with Chromium.",
+            flush=True
+        )
+        try:
+            return download_with_browser(url, output_dir, referer)
+        except Exception as browser_error:
+            raise RuntimeError(
+                "Normal download failed: "
+                f"{str(normal_error)[:350]}. "
+                "Chromium fallback failed: "
+                f"{str(browser_error)[:650]}"
+            ) from browser_error
+
+
 def make_session() -> requests.Session:
     session = BrowserRedirectSession()
     session.headers.update({
@@ -451,7 +625,7 @@ def main() -> int:
     if not 1 <= args.connections <= MAX_CONNECTIONS:
         parser.error("--connections must be between 1 and 32")
     try:
-        result = download(args.url, Path(args.output), args.connections, args.referer)
+        result = download_with_fallback(args.url, Path(args.output), args.connections, args.referer)
         print("RESULT:" + json.dumps(result, ensure_ascii=False), flush=True)
         return 0
     except KeyboardInterrupt:
