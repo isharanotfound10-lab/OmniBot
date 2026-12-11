@@ -77,8 +77,12 @@ async function startBot(bot) {
   const dataDir = path.join(root, "data", bot.number);
   const tempDir = path.join(root, "temp", bot.number);
   await Promise.all([mkdir(sessionDir, { recursive: true }), mkdir(dataDir, { recursive: true }), mkdir(tempDir, { recursive: true })]);
+  const childEnv = { ...process.env };
+  // Keep the workflow token inside the supervisor; bot plugins do not need it.
+  delete childEnv.GITHUB_TOKEN;
+  delete childEnv.GH_TOKEN;
   const env = {
-    ...process.env,
+    ...childEnv,
     BOT_NUMBER: bot.number,
     PAIRING_PHONE_NUMBER: bot.number,
     OWNER_NUMBER: ownerNumber,
@@ -167,6 +171,34 @@ async function restartBot(bot) {
 async function handleCommand(body) {
   const action = String(body.action || "");
   if (action === "status") return { ok: true, message: "🤖 *OmniBot status*\n" + statusText() };
+  if (action === "update") {
+    const token = process.env.GITHUB_TOKEN;
+    const repository = process.env.GITHUB_REPOSITORY;
+    if (!token || !repository) {
+      throw new Error("Self-update is unavailable: the GitHub Actions token is missing.");
+    }
+    const ref = process.env.GITHUB_REF_NAME || "main";
+    const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "x-github-api-version": "2022-11-28"
+      },
+      body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+    });
+    if (response.status !== 204) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error(`GitHub could not queue the updated run (HTTP ${response.status}). ${detail}`);
+    }
+    console.log(`[supervisor] Workflow run queued from branch "${ref}" for accounts: ${selected.join(",")}`);
+    setTimeout(() => void shutdown("self-update dispatched"), 2500).unref();
+    return {
+      ok: true,
+      message: `🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest code on *${ref}*. No QR or pairing should be needed.`
+    };
+  }
   if (action !== "rerun") throw new Error("Unknown supervisor command.");
   const target = String(body.target || "").toLowerCase();
   if (target === "all") {
@@ -215,4 +247,4 @@ startupComplete = true;
 if (selected.every(index => !bots.get(index).child && bots.get(index).status === "stopped")) {
   await shutdown("all selected bots stopped during startup");
 }
-console.log("[supervisor] Owner commands: .rerun 1, .rerun 2, .rerun all, .status");
+console.log("[supervisor] Owner commands: .update, .rerun 1, .rerun 2, .rerun all, .status");
