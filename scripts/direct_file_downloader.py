@@ -156,8 +156,26 @@ def emit_progress(done: int, total: int | None) -> None:
             print(f"PROGRESS:0:{done}:0", flush=True)
 
 
+class BrowserRedirectSession(requests.Session):
+    """Add a browser-like Referer when following redirects, unless caller supplied one."""
+
+    def rebuild_auth(self, prepared_request, response):
+        super().rebuild_auth(prepared_request, response)
+        if "Referer" in prepared_request.headers:
+            return
+        source = urlparse(response.request.url)
+        target = urlparse(prepared_request.url)
+        if (source.scheme, source.netloc) == (target.scheme, target.netloc):
+            referer = response.request.url
+        else:
+            # Match the common strict-origin-when-cross-origin browser policy;
+            # don't leak signed query strings to a different host.
+            referer = f"{source.scheme}://{source.netloc}/"
+        prepared_request.headers["Referer"] = referer
+
+
 def make_session() -> requests.Session:
-    session = requests.Session()
+    session = BrowserRedirectSession()
     session.headers.update({
         "User-Agent": USER_AGENT,
         "Accept": "*/*",
