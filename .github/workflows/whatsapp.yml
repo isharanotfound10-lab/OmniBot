@@ -104,6 +104,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Deno for YouTube JavaScript challenges
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Ensure FFmpeg is available
         shell: bash
         run: |
