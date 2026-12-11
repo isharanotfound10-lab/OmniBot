@@ -26,6 +26,6 @@ jobs:
       - name: Python downloader syntax check
         run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py scripts/hentai2read_search.py scripts/rule34video_search.py scripts/direct_file_downloader.py
       - name: Python direct downloader unit tests
-        run: python -m unittest tests/test_direct_file_downloader.py
+        run: python -m unittest discover -s tests -p 'test_direct_file_downloader.py'
       - name: Unit tests
         run: npm test
