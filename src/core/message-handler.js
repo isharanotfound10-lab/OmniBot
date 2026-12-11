@@ -67,7 +67,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
 
-      const control = text.slice(activePrefix.length).trim().match(/^(rerun|status)(?:\s+(\S+))?$/i);
+      const control = text.slice(activePrefix.length).trim().match(/^(rerun|status|update)(?:\s+(\S+))?$/i);
       if (control) {
         if (!owner) continue;
         const action = control[1].toLowerCase();
