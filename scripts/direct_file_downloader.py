@@ -194,6 +194,8 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                     begin, finish = item
                     validate_public_url(url)
                     local = make_session()
+                    if referer:
+                        local.headers["Referer"] = referer
                     try:
                         response = local.get(url, headers={"Range": f"bytes={begin}-{finish}"},
                                              stream=True, timeout=(20, 180), allow_redirects=True)
