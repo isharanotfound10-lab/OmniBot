@@ -185,17 +185,18 @@ async function handleCommand(body) {
         "content-type": "application/json",
         "x-github-api-version": "2022-11-28"
       },
-      body: JSON.stringify({ ref: "main", inputs: { accounts: selected.join(",") } })
+      const ref = process.env.GITHUB_REF_NAME || "main";
+    body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
     });
     if (response.status !== 204) {
       const detail = (await response.text()).slice(0, 500);
       throw new Error(`GitHub could not queue the updated run (HTTP ${response.status}). ${detail}`);
     }
-    console.log("[supervisor] Latest-main workflow run queued for accounts: " + selected.join(","));
+    console.log(`[supervisor] Workflow run queued from branch "${ref}" for accounts: ${selected.join(",")}`);
     setTimeout(() => void shutdown("self-update dispatched"), 2500).unref();
     return {
       ok: true,
-      message: "🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest main code. No QR or pairing should be needed."
+      message: `🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest code on *${ref}*. No QR or pairing should be needed.`
     };
   }
   if (action !== "rerun") throw new Error("Unknown supervisor command.");
