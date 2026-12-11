@@ -77,8 +77,12 @@ async function startBot(bot) {
   const dataDir = path.join(root, "data", bot.number);
   const tempDir = path.join(root, "temp", bot.number);
   await Promise.all([mkdir(sessionDir, { recursive: true }), mkdir(dataDir, { recursive: true }), mkdir(tempDir, { recursive: true })]);
+  const childEnv = { ...process.env };
+  // Keep the workflow token inside the supervisor; bot plugins do not need it.
+  delete childEnv.GITHUB_TOKEN;
+  delete childEnv.GH_TOKEN;
   const env = {
-    ...process.env,
+    ...childEnv,
     BOT_NUMBER: bot.number,
     PAIRING_PHONE_NUMBER: bot.number,
     OWNER_NUMBER: ownerNumber,
@@ -215,4 +219,4 @@ startupComplete = true;
 if (selected.every(index => !bots.get(index).child && bots.get(index).status === "stopped")) {
   await shutdown("all selected bots stopped during startup");
 }
-console.log("[supervisor] Owner commands: .rerun 1, .rerun 2, .rerun all, .status");
+console.log("[supervisor] Owner commands: .update, .rerun 1, .rerun 2, .rerun all, .status");
