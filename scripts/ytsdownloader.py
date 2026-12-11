@@ -24,12 +24,39 @@ def emit_progress(received: float, total: float) -> None:
 
 
 def open_preview(page, url: str, timeout_ms: int) -> dict:
-    page.goto(SITE_URL, wait_until="domcontentloaded", timeout=timeout_ms)
+    # This is a client-rendered Next.js form. Waiting only for DOMContentLoaded
+    # can race hydration: Chromium then performs a native GET to "/?" instead
+    # of the site's JavaScript submit handler.
+    page.goto(SITE_URL, wait_until="load", timeout=timeout_ms)
+    try:
+        page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 15000))
+    except PlaywrightTimeoutError:
+        # Ad/analytics requests may keep the network busy; load + hydration
+        # settling below is sufficient to continue.
+        pass
+    page.wait_for_timeout(1800)
+
     form = page.locator(".hero-downloader-card form").first
+    form.wait_for(state="visible", timeout=timeout_ms)
     input_box = form.locator('input[type="url"]').first
     input_box.fill(url)
-    form.locator('button[type="submit"]').click()
-    page.locator(".downloader-preview").wait_for(state="visible", timeout=timeout_ms)
+    submit = form.locator('button[type="submit"]').first
+    submit.click(no_wait_after=True)
+
+    preview = page.locator(".downloader-preview")
+    try:
+        preview.wait_for(state="visible", timeout=timeout_ms)
+    except PlaywrightTimeoutError as error:
+        current_url = page.url
+        page_title = page.title()
+        alert = page.locator('[role="alert"]:visible').all_inner_texts()
+        body_text = page.locator("body").inner_text(timeout=5000)
+        excerpt = " ".join(body_text.split())[:500]
+        raise RuntimeError(
+            "The YTDownloader form did not return a preview. "
+            f"Current page: {current_url}; title: {page_title}; "
+            f"visible alerts: {alert}; page text: {excerpt}"
+        ) from error
 
     title = page.locator(".downloader-preview__title").first.inner_text().strip()
     sublines = page.locator(".downloader-preview__sub").all_inner_texts()
