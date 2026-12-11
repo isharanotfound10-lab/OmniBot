@@ -240,23 +240,29 @@ def download_with_browser(url: str, output_dir: Path,
 
             if not downloads:
                 # Some hosts initiate a download only after a browser-style
-                # anchor click, so try that once in the same browser context.
+                # anchor click. Register the download waiter BEFORE clicking;
+                # waiting after the click can miss the event and leave a
+                # pending Playwright future when navigation closes the page.
                 try:
-                    page.evaluate(
-                        """target => {
-                            const link = document.createElement('a');
-                            link.href = target;
-                            link.download = '';
-                            link.rel = 'noopener';
-                            document.body.appendChild(link);
-                            link.click();
-                            link.remove();
-                        }""",
-                        url
-                    )
-                    page.wait_for_event("download", timeout=15_000)
-                except Exception:
-                    pass
+                    with page.expect_download(timeout=15_000) as download_info:
+                        page.evaluate(
+                            """target => {
+                                const link = document.createElement('a');
+                                link.href = target;
+                                link.download = '';
+                                link.rel = 'noopener';
+                                document.body.appendChild(link);
+                                link.click();
+                                link.remove();
+                            }""",
+                            url
+                        )
+                    downloads.append(download_info.value)
+                except Exception as exc:
+                    # A page/context closing during the attempt is a normal
+                    # fallback failure; surface a concise error instead of
+                    # leaving an un-awaited event future behind.
+                    navigation_error = navigation_error or exc
 
             if downloads:
                 browser_download = downloads[0]
