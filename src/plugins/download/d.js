@@ -10,15 +10,17 @@ const scriptPath = fileURLToPath(new URL("../../../scripts/direct_file_downloade
 const SPLIT_THRESHOLD = Math.floor(1.8 * 1024 * 1024 * 1024);
 const PART_BYTES = 1024 * 1024 * 1024;
 
-function extractUrl(input) {
-  const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
-  const plain = input.match(/https?:\/\/[^\s<>\]]+/i);
-  return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
+function extractUrls(input) {
+  const matches = [...input.matchAll(/https?:\/\/[^\s<>\]]+/gi)]
+    .map(match => match[0].replace(/[),.]+$/, ""));
+  return [...new Set(matches)].slice(0, 2);
 }
 
-function runDownloader(url, outputDir, onProgress) {
+function runDownloader(url, outputDir, onProgress, referer) {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", [scriptPath, url, "-o", outputDir, "--connections", "32"], {
+    const commandArgs = [scriptPath, url, "-o", outputDir, "--connections", "32"];
+    if (referer) commandArgs.push("--referer", referer);
+    const child = spawn("python3", commandArgs, {
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";
@@ -80,12 +82,12 @@ export default {
   name: "d",
   aliases: [],
   category: "download",
-  description: "Download any direct file URL and send it to WhatsApp",
+  description: "Download a direct file URL, optionally supplying its source page as Referer",
   async execute({ args, reply, sock, chat, config, msg }) {
-    const url = extractUrl(args.join(" ").trim());
+    const [url, referer] = extractUrls(args.join(" ").trim());
     let parsed;
     try { parsed = new URL(url); } catch {
-      return reply("ℹ️ Usage: .d <direct file URL>");
+      return reply("ℹ️ Usage: .d <direct file URL> [source page URL]");
     }
     if (!["http:", "https:"].includes(parsed.protocol)) {
       return reply("❌ Only HTTP and HTTPS download links are supported.");
@@ -96,7 +98,9 @@ export default {
     let lastPercent = -1;
     let lastEditAt = 0;
     try {
-      const status = await reply("🔗 Checking direct download link…");
+      const status = await reply(referer
+        ? "🔗 Checking download link with its source page…"
+        : "🔗 Checking direct download link…");
       statusKey = status?.key;
       const result = await runDownloader(url, workDir, async progress => {
         const now = Date.now();
@@ -107,7 +111,7 @@ export default {
           await editStatus(sock, chat, statusKey,
             `📥 Downloading… ${progress.total ? `${progress.percent}%` : "receiving data"}`);
         } catch {}
-      });
+      }, referer);
 
       const fileInfo = await stat(result.path);
       if (!fileInfo.size || fileInfo.size !== result.size) {
