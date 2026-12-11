@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 
@@ -90,7 +91,7 @@ export default {
       return reply("❌ Only HTTP and HTTPS download links are supported.");
     }
 
-    const workDir = await mkdtemp(path.join(config.tempDir, "direct-download-"));
+    const workDir = await mkdtemp(path.join(config?.tempDir || tmpdir(), "direct-download-"));
     let statusKey;
     let lastPercent = -1;
     let lastEditAt = 0;
