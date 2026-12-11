@@ -34,16 +34,19 @@ class DirectDownloaderTests(unittest.TestCase):
         response = FakeResponse(url="https://files.example.test/files/archive.data?token=abc")
         self.assertEqual(MODULE.filename_from_response(response), "archive.data")
 
-    def test_rejects_html_content_type(self):
-        with self.assertRaisesRegex(RuntimeError, "HTML webpage"):
-            MODULE.reject_html("text/html", b"binary")
+    def test_detects_html_content_type(self):
+        self.assertTrue(MODULE.is_html_response("text/html", b"binary"))
 
-    def test_rejects_html_signature(self):
-        with self.assertRaisesRegex(RuntimeError, "HTML webpage"):
-            MODULE.reject_html("application/octet-stream", b"<!doctype html><html>")
+    def test_detects_html_signature_without_html_mime(self):
+        self.assertTrue(MODULE.is_html_response("application/octet-stream", b"<!doctype html><html>"))
 
     def test_accepts_unknown_binary_type(self):
-        MODULE.reject_html("application/octet-stream", b"\x00\x01\x02")
+        self.assertFalse(MODULE.is_html_response("application/octet-stream", b"\\x00\\x01\\x02"))
+
+    def test_adds_html_extension(self):
+        self.assertEqual(MODULE.html_filename("example"), "example.html")
+        self.assertEqual(MODULE.html_filename("example.html"), "example.html")
+        self.assertEqual(MODULE.html_filename("example.htm"), "example.htm")
 
 
 if __name__ == "__main__":
