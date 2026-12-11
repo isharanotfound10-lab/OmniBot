@@ -1,5 +1,7 @@
 import importlib.util
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "direct_file_downloader.py"
@@ -12,6 +14,41 @@ class FakeResponse:
     def __init__(self, url="https://files.example.test/download", headers=None):
         self.url = url
         self.headers = headers or {}
+
+
+class DownloadResponse:
+    def __init__(self, url, body, headers=None, status_code=200):
+        self.url = url
+        self.body = body
+        self.headers = headers or {}
+        self.status_code = status_code
+        self.history = []
+        self.closed = False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size=4096):
+        for offset in range(0, len(self.body), chunk_size):
+            yield self.body[offset:offset + chunk_size]
+
+    def close(self):
+        self.closed = True
+
+
+class DownloadSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.headers = {}
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.responses.pop(0)
+
+    def close(self):
+        pass
 
 
 class DirectDownloaderTests(unittest.TestCase):
@@ -59,6 +96,31 @@ class DirectDownloaderTests(unittest.TestCase):
         self.assertEqual(MODULE.html_filename("example"), "example.html")
         self.assertEqual(MODULE.html_filename("example.html"), "example.html")
         self.assertEqual(MODULE.html_filename("example.htm"), "example.htm")
+
+
+    def test_download_starts_with_plain_get_not_range_probe(self):
+        body = b"hello"
+        response = DownloadResponse(
+            "https://8.8.8.8/file.bin", body,
+            {"Content-Type": "application/octet-stream", "Content-Length": "5"}
+        )
+        session = DownloadSession([response])
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(MODULE, "make_session", return_value=session):
+                result = MODULE.download("https://8.8.8.8/file.bin", Path(directory))
+            self.assertEqual(Path(result["path"]).read_bytes(), body)
+            self.assertNotIn("Range", session.calls[0][1].get("headers", {}))
+
+    def test_rejects_html_returned_for_media_download_url(self):
+        response = DownloadResponse(
+            "https://8.8.8.8/video.mp4", b"<!doctype html><html>blocked</html>",
+            {"Content-Type": "text/html", "Content-Length": "39"}
+        )
+        session = DownloadSession([response])
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(MODULE, "make_session", return_value=session):
+                with self.assertRaisesRegex(RuntimeError, "returned HTML"):
+                    MODULE.download("https://8.8.8.8/video.mp4", Path(directory))
 
 
 if __name__ == "__main__":
