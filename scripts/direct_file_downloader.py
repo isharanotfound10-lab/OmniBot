@@ -19,7 +19,10 @@ from urllib.parse import unquote, urlparse
 
 import requests
 
-USER_AGENT = "OmniBot-DirectDownloader/1.0"
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
+MEDIA_EXTENSIONS = {".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac", ".zip", ".rar", ".7z", ".pdf"}
 MAX_CONNECTIONS = 32
 CHUNK_BYTES = 8 * 1024 * 1024
 PRINT_LOCK = threading.Lock()
@@ -70,6 +73,18 @@ def is_html_response(content_type: str, sample: bytes) -> bool:
             (probe.startswith(b"<?xml") and b"<html" in probe))
 
 
+def looks_like_media_url(url: str) -> bool:
+    return Path(urlparse(url).path).suffix.lower() in MEDIA_EXTENSIONS
+
+
+def html_response_error(response: requests.Response, content_type: str) -> RuntimeError:
+    return RuntimeError(
+        f"Expected a file, but the server returned HTML ({response.status_code}, "
+        f"{content_type or 'unknown content type'}). The host may require a browser "
+        "session, cookies, or a page-specific Referer."
+    )
+
+
 def html_filename(filename: str) -> str:
     if Path(filename).suffix.lower() not in (".html", ".htm"):
         filename = f"{filename}.html" if Path(filename).suffix else f"{filename or 'index'}.html"
@@ -84,6 +99,8 @@ def download_single_response(session: requests.Session, url: str, destination: P
         content_type = response.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
         sample = next(response.iter_content(chunk_size=4096), b"")
         if is_html_response(content_type, sample):
+            if looks_like_media_url(url):
+                raise html_response_error(response, content_type)
             content_type = "text/html"
         with destination.open("wb") as output:
             if sample:
@@ -116,6 +133,9 @@ def make_session() -> requests.Session:
         "User-Agent": USER_AGENT,
         "Accept": "*/*",
         "Accept-Encoding": "identity",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Connection": "keep-alive",
+        "DNT": "1",
     })
     return session
 
@@ -133,6 +153,22 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
         filename = filename_from_response(probe)
         sample = next(probe.iter_content(chunk_size=4096), b"")
         is_html = is_html_response(content_type, sample)
+        if is_html and looks_like_media_url(url):
+            # Retry once with browser-like headers and the source site's origin
+            # as Referer. Never treat an HTML challenge page as the media file.
+            probe.close()
+            parsed = urlparse(url)
+            session.headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
+            probe = session.get(url, headers={"Range": "bytes=0-4095"}, stream=True,
+                                timeout=(20, 90), allow_redirects=True)
+            probe.raise_for_status()
+            validate_response_urls(probe)
+            content_type = probe.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
+            filename = filename_from_response(probe)
+            sample = next(probe.iter_content(chunk_size=4096), b"")
+            is_html = is_html_response(content_type, sample)
+            if is_html:
+                raise html_response_error(probe, content_type)
         if is_html:
             content_type = "text/html"
             filename = html_filename(filename)
