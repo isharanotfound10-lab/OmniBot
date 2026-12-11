@@ -14,6 +14,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -90,8 +91,37 @@ def html_filename(filename: str) -> str:
     return filename
 
 
+def request_with_retry(session: requests.Session, url: str, **kwargs) -> requests.Response:
+    """Retry transient HTTP/network failures without hiding persistent host outages."""
+    retry_statuses = {429, 500, 502, 503, 504}
+    last_error = None
+    for attempt in range(4):
+        response = None
+        try:
+            response = session.get(url, **kwargs)
+            if response.status_code not in retry_statuses or attempt == 3:
+                return response
+            retry_after = response.headers.get("Retry-After", "")
+            response.close()
+            try:
+                delay = min(10.0, max(0.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(8.0, 1.0 * (2 ** attempt))
+            time.sleep(delay)
+        except requests.RequestException as exc:
+            last_error = exc
+            if response is not None:
+                response.close()
+            if attempt == 3:
+                raise
+            time.sleep(min(8.0, 1.0 * (2 ** attempt)))
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("The download host remained unavailable after retries.")
+
+
 def download_single_response(session: requests.Session, url: str, destination: Path) -> str:
-    response = session.get(url, stream=True, timeout=(20, 180), allow_redirects=True)
+    response = request_with_retry(session, url, stream=True, timeout=(20, 180), allow_redirects=True)
     try:
         response.raise_for_status()
         validate_response_urls(response)
@@ -182,8 +212,8 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
     try:
         # A normal GET is deliberate: some download hosts reject or alter Range
         # requests even though a browser's ordinary download request succeeds.
-        response = session.get(
-            url, stream=True, timeout=(20, 180), allow_redirects=True
+        response = request_with_retry(
+            session, url, stream=True, timeout=(20, 180), allow_redirects=True
         )
         kind, filename, first, iterator = inspect_response(response)
         if is_html_response(kind, first):
@@ -217,8 +247,8 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
             if not range_supported:
                 probe = None
                 try:
-                    probe = session.get(
-                        url, headers={"Range": "bytes=0-0"}, stream=True,
+                    probe = request_with_retry(
+                        session, url, headers={"Range": "bytes=0-0"}, stream=True,
                         timeout=(20, 90), allow_redirects=True
                     )
                     probe.raise_for_status()
@@ -279,8 +309,8 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                         if referer:
                             local.headers["Referer"] = referer
                         try:
-                            part_response = local.get(
-                                url, headers={"Range": f"bytes={begin}-{finish}"},
+                            part_response = request_with_retry(
+                                local, url, headers={"Range": f"bytes={begin}-{finish}"},
                                 stream=True, timeout=(20, 180), allow_redirects=True
                             )
                             try:
