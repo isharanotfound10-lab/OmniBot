@@ -140,10 +140,13 @@ def make_session() -> requests.Session:
     return session
 
 
-def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> dict:
+def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, referer: str | None = None) -> dict:
     validate_public_url(url)
     output_dir.mkdir(parents=True, exist_ok=True)
     session = make_session()
+    if referer:
+        validate_public_url(referer)
+        session.headers["Referer"] = referer
     probe = session.get(url, headers={"Range": "bytes=0-4095"}, stream=True,
                         timeout=(20, 90), allow_redirects=True)
     try:
@@ -158,7 +161,7 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
             # as Referer. Never treat an HTML challenge page as the media file.
             probe.close()
             parsed = urlparse(url)
-            session.headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
+            session.headers.setdefault("Referer", f"{parsed.scheme}://{parsed.netloc}/")
             probe = session.get(url, headers={"Range": "bytes=0-4095"}, stream=True,
                                 timeout=(20, 90), allow_redirects=True)
             probe.raise_for_status()
@@ -280,11 +283,12 @@ def main() -> int:
     parser.add_argument("url")
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("--connections", type=int, default=MAX_CONNECTIONS)
+    parser.add_argument("--referer", help="Optional public source-page URL sent as the HTTP Referer")
     args = parser.parse_args()
     if not 1 <= args.connections <= MAX_CONNECTIONS:
         parser.error("--connections must be between 1 and 32")
     try:
-        result = download(args.url, Path(args.output), args.connections)
+        result = download(args.url, Path(args.output), args.connections, args.referer)
         print("RESULT:" + json.dumps(result, ensure_ascii=False), flush=True)
         return 0
     except KeyboardInterrupt:
