@@ -212,14 +212,29 @@ jobs:
             python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
           fi
 
-      - name: Ensure FFmpeg is available for large-file splitting
+      - name: Restore bundled FFmpeg
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+          set -euo pipefail
+          bundle_dir="$RUNNER_TEMP/ffmpeg-bundle"
+          mkdir -p "$bundle_dir"
+          if gh release download ffmpeg-static-linux-x64-v1 --repo "$GITHUB_REPOSITORY" \
+            --pattern "ffmpeg-static-linux-x64.tar.gz" --dir "$bundle_dir"; then
+            tar -xzf "$bundle_dir/ffmpeg-static-linux-x64.tar.gz" -C "$bundle_dir"
+            chmod +x "$bundle_dir/bin/ffmpeg" "$bundle_dir/bin/ffprobe"
+            echo "$bundle_dir/bin" >> "$GITHUB_PATH"
+            echo "Restored the reusable static FFmpeg bundle."
+          else
+            echo "::warning::FFmpeg bundle unavailable; installing the Ubuntu package as a fallback."
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
+          command -v ffmpeg
+          command -v ffprobe
           ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
       - name: Run all selected bots under one supervisor
         id: supervisor
         shell: bash
