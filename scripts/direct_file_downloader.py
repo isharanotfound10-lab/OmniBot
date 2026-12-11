@@ -257,8 +257,7 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                     range_supported = False
                     probe.close()
                 finally:
-                    if not range_supported:
-                        probe.close()
+                    probe.close()
 
             if range_supported:
                 ranges = [
