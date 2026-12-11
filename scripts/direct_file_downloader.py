@@ -107,6 +107,8 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
         range_match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", content_range.strip(), re.I)
         destination = output_dir / filename
 
+        if probe.status_code == 206 and not range_match:
+            raise RuntimeError("The server returned a malformed byte-range response.")
         if probe.status_code == 206 and range_match:
             start, end, total = map(int, range_match.groups())
             if start != 0 or end < start or total <= end:
