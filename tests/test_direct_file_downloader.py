@@ -1,6 +1,8 @@
 import importlib.util
 import unittest
 import tempfile
+import requests
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -96,6 +98,40 @@ class DirectDownloaderTests(unittest.TestCase):
         self.assertEqual(MODULE.html_filename("example"), "example.html")
         self.assertEqual(MODULE.html_filename("example.html"), "example.html")
         self.assertEqual(MODULE.html_filename("example.htm"), "example.htm")
+
+    def test_redirect_adds_origin_only_referer_across_hosts(self):
+        session = MODULE.BrowserRedirectSession()
+        try:
+            previous = requests.Request("GET", "https://source.example.test/path/file.mp4?token=secret").prepare()
+            redirected = requests.Request("GET", "https://cdn.example.test/file.mp4").prepare()
+            session.rebuild_auth(redirected, SimpleNamespace(request=previous))
+            self.assertEqual(redirected.headers["Referer"], "https://source.example.test/")
+            self.assertNotIn("secret", redirected.headers["Referer"])
+        finally:
+            session.close()
+
+    def test_redirect_keeps_full_referer_for_same_host(self):
+        session = MODULE.BrowserRedirectSession()
+        try:
+            previous = requests.Request("GET", "https://files.example.test/start?id=7").prepare()
+            redirected = requests.Request("GET", "https://files.example.test/final.bin").prepare()
+            session.rebuild_auth(redirected, SimpleNamespace(request=previous))
+            self.assertEqual(redirected.headers["Referer"], previous.url)
+        finally:
+            session.close()
+
+    def test_explicit_referer_is_not_overwritten(self):
+        session = MODULE.BrowserRedirectSession()
+        try:
+            previous = requests.Request("GET", "https://source.example.test/file").prepare()
+            redirected = requests.Request(
+                "GET", "https://cdn.example.test/file",
+                headers={"Referer": "https://page.example.test/watch"}
+            ).prepare()
+            session.rebuild_auth(redirected, SimpleNamespace(request=previous))
+            self.assertEqual(redirected.headers["Referer"], "https://page.example.test/watch")
+        finally:
+            session.close()
 
 
     def test_download_starts_with_plain_get_not_range_probe(self):
