@@ -146,21 +146,27 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
                     finally:
                         local.close()
 
-                done = 0
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(connections, len(ranges))) as pool:
-                    futures = [pool.submit(fetch_range, item) for item in ranges]
-                    parts = []
-                    for future in concurrent.futures.as_completed(futures):
-                        begin, part = future.result()
-                        parts.append((begin, part))
-                        done += part.stat().st_size
-                        emit_progress(done, total)
-                with destination.open("wb") as output:
-                    for _, part in sorted(parts):
-                        with part.open("rb") as source:
-                            shutil.copyfileobj(source, output, 1024 * 1024)
-                if destination.stat().st_size != total:
-                    raise RuntimeError("The completed file size did not match the server's Content-Range.")
+                try:
+                    done = 0
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(connections, len(ranges))) as pool:
+                        futures = [pool.submit(fetch_range, item) for item in ranges]
+                        parts = []
+                        for future in concurrent.futures.as_completed(futures):
+                            begin, part = future.result()
+                            parts.append((begin, part))
+                            done += part.stat().st_size
+                            emit_progress(done, total)
+                    with destination.open("wb") as output:
+                        for _, part in sorted(parts):
+                            with part.open("rb") as source:
+                                shutil.copyfileobj(source, output, 1024 * 1024)
+                    if destination.stat().st_size != total:
+                        raise RuntimeError("The completed file size did not match the server's Content-Range.")
+                except Exception:
+                    # A flaky or partially compatible range server gets a normal
+                    # single-connection retry instead of failing the whole command.
+                    destination.unlink(missing_ok=True)
+                    content_type = download_single_response(session, url, destination)
             finally:
                 shutil.rmtree(temp_dir, ignore_errors=True)
         else:
