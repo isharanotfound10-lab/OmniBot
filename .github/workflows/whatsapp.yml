@@ -11,7 +11,7 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 concurrency:
   group: omnibot-whatsapp
@@ -214,6 +214,8 @@ jobs:
 
       - name: Run all selected bots under one supervisor
         id: supervisor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set +e
