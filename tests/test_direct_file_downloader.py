@@ -43,6 +43,18 @@ class DirectDownloaderTests(unittest.TestCase):
     def test_accepts_unknown_binary_type(self):
         self.assertFalse(MODULE.is_html_response("application/octet-stream", b"\\x00\\x01\\x02"))
 
+    def test_recognizes_media_url_by_extension(self):
+        self.assertTrue(MODULE.looks_like_media_url("https://example.test/video.mp4"))
+        self.assertFalse(MODULE.looks_like_media_url("https://example.test/watch?id=1"))
+
+    def test_uses_browser_like_request_headers(self):
+        session = MODULE.make_session()
+        try:
+            self.assertIn("Chrome/", session.headers["User-Agent"])
+            self.assertEqual(session.headers["Accept-Language"], "en-US,en;q=0.9")
+        finally:
+            session.close()
+
     def test_adds_html_extension(self):
         self.assertEqual(MODULE.html_filename("example"), "example.html")
         self.assertEqual(MODULE.html_filename("example.html"), "example.html")
