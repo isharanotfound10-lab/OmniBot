@@ -62,13 +62,43 @@ def filename_from_response(response: requests.Response) -> str:
     return name[:180] or "download.bin"
 
 
-def reject_html(content_type: str, sample: bytes) -> None:
+def is_html_response(content_type: str, sample: bytes) -> bool:
     if "text/html" in (content_type or "").lower():
-        raise RuntimeError("The URL returned an HTML webpage, not a direct file URL.")
-    probe = sample.lstrip().lower()[:512]
-    if (probe.startswith(b"<!doctype html") or probe.startswith(b"<html") or
-            probe.startswith(b"<?xml") and b"<html" in probe):
-        raise RuntimeError("The URL returned an HTML webpage, not a direct file URL.")
+        return True
+    probe = sample.lstrip().lower()[:1024]
+    return (probe.startswith(b"<!doctype html") or probe.startswith(b"<html") or
+            (probe.startswith(b"<?xml") and b"<html" in probe))
+
+
+def html_filename(filename: str) -> str:
+    if Path(filename).suffix.lower() not in (".html", ".htm"):
+        filename = f"{filename}.html" if Path(filename).suffix else f"{filename or 'index'}.html"
+    return filename
+
+
+def download_single_response(session: requests.Session, url: str, destination: Path) -> str:
+    response = session.get(url, stream=True, timeout=(20, 180), allow_redirects=True)
+    try:
+        response.raise_for_status()
+        validate_response_urls(response)
+        content_type = response.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
+        sample = next(response.iter_content(chunk_size=4096), b"")
+        if is_html_response(content_type, sample):
+            content_type = "text/html"
+        with destination.open("wb") as output:
+            if sample:
+                output.write(sample)
+            done = len(sample)
+            for block in response.iter_content(1024 * 1024):
+                if block:
+                    output.write(block)
+                    done += len(block)
+                    emit_progress(done, None)
+        if not done:
+            raise RuntimeError("The server returned an empty response.")
+        return content_type
+    finally:
+        response.close()
 
 
 def emit_progress(done: int, total: int | None) -> None:
@@ -102,7 +132,10 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
         content_type = probe.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
         filename = filename_from_response(probe)
         sample = next(probe.iter_content(chunk_size=4096), b"")
-        reject_html(content_type, sample)
+        is_html = is_html_response(content_type, sample)
+        if is_html:
+            content_type = "text/html"
+            filename = html_filename(filename)
         content_range = probe.headers.get("Content-Range", "")
         range_match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", content_range.strip(), re.I)
         destination = output_dir / filename
@@ -167,6 +200,12 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
                     # single-connection retry instead of failing the whole command.
                     destination.unlink(missing_ok=True)
                     content_type = download_single_response(session, url, destination)
+                    if content_type == "text/html":
+                        filename = html_filename(filename)
+                        renamed = output_dir / filename
+                        if renamed != destination:
+                            destination.rename(renamed)
+                            destination = renamed
             finally:
                 shutil.rmtree(temp_dir, ignore_errors=True)
         else:
@@ -182,7 +221,7 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS) -> 
                         done += len(block)
                         emit_progress(done, None)
             if done == 0:
-                raise RuntimeError("The server returned an empty file.")
+                raise RuntimeError("The server returned an empty response.")
         size = destination.stat().st_size
         if not size:
             raise RuntimeError("The server returned an empty file.")
