@@ -216,6 +216,7 @@ jobs:
         id: supervisor
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
           set +e
