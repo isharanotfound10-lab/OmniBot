@@ -212,6 +212,14 @@ jobs:
             python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
           fi
 
+      - name: Ensure FFmpeg is available for large-file splitting
+        shell: bash
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version | head -n 1
       - name: Run all selected bots under one supervisor
         id: supervisor
         shell: bash
