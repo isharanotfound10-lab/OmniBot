@@ -80,8 +80,7 @@ def looks_like_media_url(url: str) -> bool:
 def html_response_error(response: requests.Response, content_type: str) -> RuntimeError:
     return RuntimeError(
         f"Expected a file, but the server returned HTML ({response.status_code}, "
-        f"{content_type or 'unknown content type'}). The host may require a browser "
-        "session, cookies, or a page-specific Referer."
+        f"{content_type or 'unknown content type'}). The host may be rejecting automated requests or requiring a different request context."
     )
 
 
@@ -141,142 +140,224 @@ def make_session() -> requests.Session:
 
 
 def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, referer: str | None = None) -> dict:
+    """Fetch normally first, then use parallel ranges only after verifying support."""
     validate_public_url(url)
     output_dir.mkdir(parents=True, exist_ok=True)
     session = make_session()
     if referer:
         validate_public_url(referer)
         session.headers["Referer"] = referer
-    probe = session.get(url, headers={"Range": "bytes=0-4095"}, stream=True,
-                        timeout=(20, 90), allow_redirects=True)
-    try:
-        probe.raise_for_status()
-        validate_response_urls(probe)
-        content_type = probe.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
-        filename = filename_from_response(probe)
-        sample = next(probe.iter_content(chunk_size=4096), b"")
-        is_html = is_html_response(content_type, sample)
-        if is_html and looks_like_media_url(url):
-            # Retry once with browser-like headers and the source site's origin
-            # as Referer. Never treat an HTML challenge page as the media file.
-            probe.close()
-            parsed = urlparse(url)
-            session.headers.setdefault("Referer", f"{parsed.scheme}://{parsed.netloc}/")
-            probe = session.get(url, headers={"Range": "bytes=0-4095"}, stream=True,
-                                timeout=(20, 90), allow_redirects=True)
-            probe.raise_for_status()
-            validate_response_urls(probe)
-            content_type = probe.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
-            filename = filename_from_response(probe)
-            sample = next(probe.iter_content(chunk_size=4096), b"")
-            is_html = is_html_response(content_type, sample)
-            if is_html:
-                raise html_response_error(probe, content_type)
-        if is_html:
-            content_type = "text/html"
-            filename = html_filename(filename)
-        content_range = probe.headers.get("Content-Range", "")
-        range_match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", content_range.strip(), re.I)
-        destination = output_dir / filename
 
-        if probe.status_code == 206 and not range_match:
-            raise RuntimeError("The server returned a malformed byte-range response.")
-        if probe.status_code == 206 and range_match:
-            start, end, total = map(int, range_match.groups())
-            if start != 0 or end < start or total <= end:
-                raise RuntimeError("The server returned an invalid byte-range response.")
-            probe.close()
-            ranges = [(offset, min(total - 1, offset + CHUNK_BYTES - 1))
-                      for offset in range(0, total, CHUNK_BYTES)]
-            temp_dir = Path(tempfile.mkdtemp(prefix=".omnibot-download-", dir=output_dir))
-            try:
+    destination: Path | None = None
+    response: requests.Response | None = None
+
+    def inspect_response(item: requests.Response) -> tuple[str, str, bytes, object]:
+        item.raise_for_status()
+        validate_response_urls(item)
+        kind = item.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
+        name = filename_from_response(item)
+        iterator = item.iter_content(chunk_size=1024 * 1024)
+        first = next(iterator, b"")
+        return kind, name, first, iterator
+
+    def save_stream(item: requests.Response, iterator, first: bytes, path: Path,
+                    kind: str, total: int | None = None) -> None:
+        written = 0
+        with path.open("wb") as output:
+            if first:
+                output.write(first)
+                written += len(first)
+            for block in iterator:
+                if block:
+                    output.write(block)
+                    written += len(block)
+                    emit_progress(written, total)
+        if written == 0:
+            raise RuntimeError("The server returned an empty response.")
+        if total is not None and written != total:
+            raise RuntimeError(
+                f"The download was incomplete ({written} of {total} bytes received)."
+            )
+
+    try:
+        # A normal GET is deliberate: some download hosts reject or alter Range
+        # requests even though a browser's ordinary download request succeeds.
+        response = session.get(
+            url, stream=True, timeout=(20, 180), allow_redirects=True
+        )
+        kind, filename, first, iterator = inspect_response(response)
+        if is_html_response(kind, first):
+            if looks_like_media_url(url):
+                raise html_response_error(response, kind)
+            kind = "text/html"
+            filename = html_filename(filename)
+            destination = output_dir / filename
+            save_stream(response, iterator, first, destination, kind)
+            size = destination.stat().st_size
+            return {"path": str(destination.resolve()), "filename": filename,
+                    "size": size, "mimetype": kind}
+
+        destination = output_dir / filename
+        length_header = response.headers.get("Content-Length", "")
+        try:
+            total = int(length_header) if length_header else None
+        except ValueError:
+            total = None
+
+        # Small files are faster as a single stream; don't pay for extra requests.
+        if not total or total <= CHUNK_BYTES:
+            save_stream(response, iterator, first, destination, kind, total)
+        else:
+            range_supported = "bytes" in response.headers.get("Accept-Ranges", "").lower()
+            response.close()
+            response = None
+
+            # If the server doesn't advertise ranges, verify with a tiny probe.
+            # If it ignores the probe and returns 200, that response is the full file.
+            if not range_supported:
+                probe = session.get(
+                    url, headers={"Range": "bytes=0-0"}, stream=True,
+                    timeout=(20, 90), allow_redirects=True
+                )
+                try:
+                    probe.raise_for_status()
+                    validate_response_urls(probe)
+                    if probe.status_code == 206:
+                        match = re.fullmatch(
+                            r"bytes\s+0-0/(\d+)",
+                            probe.headers.get("Content-Range", "").strip(), re.I
+                        )
+                        if match:
+                            total = int(match.group(1))
+                            range_supported = True
+                        else:
+                            probe.close()
+                    elif probe.status_code == 200:
+                        kind, probe_name, first, iterator = inspect_response(probe)
+                        if is_html_response(kind, first):
+                            if looks_like_media_url(url):
+                                raise html_response_error(probe, kind)
+                            kind = "text/html"
+                            filename = html_filename(probe_name)
+                            destination = output_dir / filename
+                        else:
+                            filename = probe_name
+                        save_stream(probe, iterator, first, destination, kind,
+                                    int(probe.headers["Content-Length"])
+                                    if probe.headers.get("Content-Length", "").isdigit()
+                                    else None)
+                        probe.close()
+                        size = destination.stat().st_size
+                        return {"path": str(destination.resolve()), "filename": filename,
+                                "size": size, "mimetype": kind}
+                    else:
+                        probe.close()
+                except Exception:
+                    probe.close()
+                    raise
+                finally:
+                    if not range_supported:
+                        probe.close()
+
+            if range_supported:
+                ranges = [
+                    (offset, min(total - 1, offset + CHUNK_BYTES - 1))
+                    for offset in range(0, total, CHUNK_BYTES)
+                ]
+                temp_dir = Path(tempfile.mkdtemp(
+                    prefix=".omnibot-download-", dir=output_dir
+                ))
+
                 def fetch_range(item: tuple[int, int]) -> tuple[int, Path]:
                     begin, finish = item
-                    validate_public_url(url)
-                    local = make_session()
-                    if referer:
-                        local.headers["Referer"] = referer
-                    try:
-                        response = local.get(url, headers={"Range": f"bytes={begin}-{finish}"},
-                                             stream=True, timeout=(20, 180), allow_redirects=True)
+                    last_error = None
+                    for attempt in range(2):
+                        local = make_session()
+                        if referer:
+                            local.headers["Referer"] = referer
                         try:
-                            response.raise_for_status()
-                            validate_response_urls(response)
-                            expected = f"bytes {begin}-{finish}/{total}"
-                            if response.status_code != 206 or response.headers.get("Content-Range", "").lower() != expected.lower():
-                                raise RuntimeError("The server stopped honoring byte-range downloads.")
-                            part = temp_dir / f"{begin:016d}.part"
-                            written = 0
-                            with part.open("wb") as output:
-                                for block in response.iter_content(1024 * 1024):
-                                    if block:
-                                        output.write(block)
-                                        written += len(block)
-                            if written != finish - begin + 1:
-                                raise RuntimeError("A parallel download segment was incomplete.")
-                            return begin, part
+                            part_response = local.get(
+                                url, headers={"Range": f"bytes={begin}-{finish}"},
+                                stream=True, timeout=(20, 180), allow_redirects=True
+                            )
+                            try:
+                                part_response.raise_for_status()
+                                validate_response_urls(part_response)
+                                expected = f"bytes {begin}-{finish}/{total}"
+                                actual = part_response.headers.get("Content-Range", "").strip()
+                                if (part_response.status_code != 206 or
+                                        actual.lower() != expected.lower()):
+                                    raise RuntimeError(
+                                        "The server did not consistently honor byte-range requests."
+                                    )
+                                part_path = temp_dir / f"{begin:016d}.part"
+                                written = 0
+                                with part_path.open("wb") as output:
+                                    for block in part_response.iter_content(1024 * 1024):
+                                        if block:
+                                            output.write(block)
+                                            written += len(block)
+                                if written != finish - begin + 1:
+                                    raise RuntimeError("A parallel download segment was incomplete.")
+                                return begin, part_path
+                            finally:
+                                part_response.close()
+                        except Exception as exc:
+                            last_error = exc
+                            if attempt == 0:
+                                continue
                         finally:
-                            response.close()
-                    finally:
-                        local.close()
+                            local.close()
+                    raise RuntimeError(f"Parallel segment failed: {last_error}")
 
                 try:
+                    completed = []
                     done = 0
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(connections, len(ranges))) as pool:
+                    with concurrent.futures.ThreadPoolExecutor(
+                        max_workers=min(connections, len(ranges))
+                    ) as pool:
                         futures = [pool.submit(fetch_range, item) for item in ranges]
-                        parts = []
                         for future in concurrent.futures.as_completed(futures):
-                            begin, part = future.result()
-                            parts.append((begin, part))
-                            done += part.stat().st_size
+                            begin, part_path = future.result()
+                            completed.append((begin, part_path))
+                            done += part_path.stat().st_size
                             emit_progress(done, total)
+
                     with destination.open("wb") as output:
-                        for _, part in sorted(parts):
-                            with part.open("rb") as source:
+                        for _, part_path in sorted(completed):
+                            with part_path.open("rb") as source:
                                 shutil.copyfileobj(source, output, 1024 * 1024)
                     if destination.stat().st_size != total:
-                        raise RuntimeError("The completed file size did not match the server's Content-Range.")
+                        raise RuntimeError("The assembled file size did not match Content-Range.")
                 except Exception:
-                    # A flaky or partially compatible range server gets a normal
-                    # single-connection retry instead of failing the whole command.
+                    # Some hosts advertise or briefly support ranges but fail under
+                    # concurrency. Discard partial output and retry as one clean GET.
                     destination.unlink(missing_ok=True)
-                    content_type = download_single_response(session, url, destination)
-                    if content_type == "text/html":
+                    kind = download_single_response(session, url, destination)
+                    if kind == "text/html":
                         filename = html_filename(filename)
                         renamed = output_dir / filename
                         if renamed != destination:
                             destination.rename(renamed)
                             destination = renamed
-            finally:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-        else:
-            # The server ignored Range or did not advertise a usable total.
-            # The original response is still the full 200 response; save it once.
-            done = len(sample)
-            with destination.open("wb") as output:
-                if sample:
-                    output.write(sample)
-                for block in probe.iter_content(1024 * 1024):
-                    if block:
-                        output.write(block)
-                        done += len(block)
-                        emit_progress(done, None)
-            if done == 0:
-                raise RuntimeError("The server returned an empty response.")
+                finally:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+
         size = destination.stat().st_size
         if not size:
             raise RuntimeError("The server returned an empty file.")
         return {"path": str(destination.resolve()), "filename": filename,
-                "size": size, "mimetype": content_type or "application/octet-stream"}
+                "size": size, "mimetype": kind}
     except Exception:
-        try:
-            if "destination" in locals():
+        if destination is not None:
+            try:
                 destination.unlink(missing_ok=True)
-        except OSError:
-            pass
+            except OSError:
+                pass
         raise
     finally:
-        probe.close()
+        if response is not None:
+            response.close()
         session.close()
 
 
