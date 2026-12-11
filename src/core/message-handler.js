@@ -72,7 +72,11 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         if (!owner) continue;
         const action = control[1].toLowerCase();
         const target = control[2] || "";
-        if (action === "update" && target) {\n          await sock.sendMessage(chat, { text: "Use *" + activePrefix + "update* with no extra arguments." }, { quoted: msg });\n          continue;\n        }\n        if (action === "update" && target) {\n          await sock.sendMessage(chat, { text: "Use *" + activePrefix + "update* with no extra arguments." }, { quoted: msg });\n          continue;\n        }\n        if (action === "rerun" && !target) {
+        if (action === "update" && target) {
+          await sock.sendMessage(chat, { text: "Use *" + activePrefix + "update* with no extra arguments." }, { quoted: msg });
+          continue;
+        }
+        if (action === "rerun" && !target) {
           await sock.sendMessage(chat, { text: "Use *" + activePrefix + "rerun 1*, *" + activePrefix + "rerun 2*, or *" + activePrefix + "rerun all*." }, { quoted: msg });
           continue;
         }
