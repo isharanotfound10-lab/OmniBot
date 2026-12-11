@@ -215,11 +215,12 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
             # If the server doesn't advertise ranges, verify with a tiny probe.
             # If it ignores the probe and returns 200, that response is the full file.
             if not range_supported:
-                probe = session.get(
-                    url, headers={"Range": "bytes=0-0"}, stream=True,
-                    timeout=(20, 90), allow_redirects=True
-                )
+                probe = None
                 try:
+                    probe = session.get(
+                        url, headers={"Range": "bytes=0-0"}, stream=True,
+                        timeout=(20, 90), allow_redirects=True
+                    )
                     probe.raise_for_status()
                     validate_response_urls(probe)
                     if probe.status_code == 206:
@@ -255,9 +256,11 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
                 except Exception:
                     # A failed probe is not fatal; retry with a plain full GET below.
                     range_supported = False
-                    probe.close()
+                    if probe is not None:
+                        probe.close()
                 finally:
-                    probe.close()
+                    if probe is not None:
+                        probe.close()
 
             if range_supported:
                 ranges = [
