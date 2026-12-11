@@ -88,7 +88,7 @@ def download(url: str, height: int, output_dir: Path, timeout_ms: int) -> Path:
             ))
 
             button = page.locator(".downloader-formats .format-tile").filter(
-                has=page.locator("span.format-tile__q", has_text=f"{height}p")
+                has_text=f"{height}p"
             ).first
             if button.count() == 0:
                 button = page.locator(
