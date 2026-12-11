@@ -37,6 +37,8 @@ function runDownloader(url, outputDir, onProgress, referer) {
         if (line.startsWith("PROGRESS:")) {
           const [, percent, done, total] = line.split(":");
           onProgress?.({ percent: Number(percent), downloaded: Number(done), total: Number(total) });
+        } else if (line.startsWith("BROWSER_FALLBACK:")) {
+          onProgress?.({ stage: "browser" });
         } else if (line.startsWith("RESULT:")) {
           try { result = JSON.parse(line.slice(7)); } catch {}
         }
@@ -103,6 +105,13 @@ export default {
         : "🔗 Checking direct download link…");
       statusKey = status?.key;
       const result = await runDownloader(url, workDir, async progress => {
+        if (progress.stage === "browser") {
+          try {
+            await editStatus(sock, chat, statusKey,
+              "🌐 Normal download failed. Retrying with Chromium browser…");
+          } catch {}
+          return;
+        }
         const now = Date.now();
         if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         lastPercent = progress.percent;
