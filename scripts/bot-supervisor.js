@@ -177,6 +177,7 @@ async function handleCommand(body) {
     if (!token || !repository) {
       throw new Error("Self-update is unavailable: the GitHub Actions token is missing.");
     }
+    const ref = process.env.GITHUB_REF_NAME || "main";
     const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
       method: "POST",
       headers: {
@@ -185,8 +186,7 @@ async function handleCommand(body) {
         "content-type": "application/json",
         "x-github-api-version": "2022-11-28"
       },
-      const ref = process.env.GITHUB_REF_NAME || "main";
-    body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+      body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
     });
     if (response.status !== 204) {
       const detail = (await response.text()).slice(0, 500);
