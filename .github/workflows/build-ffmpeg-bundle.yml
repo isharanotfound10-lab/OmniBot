@@ -1,0 +1,53 @@
+name: Build FFmpeg Bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Package static Linux FFmpeg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download static FFmpeg build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ffmpeg-bundle/bin
+          curl -fL --retry 3 \
+            https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
+            -o ffmpeg-static.tar.xz
+          mkdir extracted
+          tar -xJf ffmpeg-static.tar.xz -C extracted
+          source_dir="$(find extracted -mindepth 1 -maxdepth 1 -type d -name 'ffmpeg-*-amd64-static' | head -n 1)"
+          test -n "$source_dir"
+          install -m 0755 "$source_dir/ffmpeg" ffmpeg-bundle/bin/ffmpeg
+          install -m 0755 "$source_dir/ffprobe" ffmpeg-bundle/bin/ffprobe
+          if [ -f "$source_dir/GPLv3.txt" ]; then
+            cp "$source_dir/GPLv3.txt" ffmpeg-bundle/
+          elif [ -f "$source_dir/LICENSE" ]; then
+            cp "$source_dir/LICENSE" ffmpeg-bundle/
+          fi
+          ffmpeg-bundle/bin/ffmpeg -version | head -n 1
+          ffmpeg-bundle/bin/ffprobe -version | head -n 1
+          tar -czf ffmpeg-static-linux-x64.tar.gz -C ffmpeg-bundle .
+          sha256sum ffmpeg-static-linux-x64.tar.gz > ffmpeg-static-linux-x64.tar.gz.sha256
+          ls -lh ffmpeg-static-linux-x64.tar.gz*
+
+      - name: Publish or update persistent GitHub Release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ffmpeg-static-linux-x64-v1
+          name: OmniBot FFmpeg static Linux x64 v1
+          target_commitish: main
+          prerelease: true
+          make_latest: false
+          files: |
+            ffmpeg-static-linux-x64.tar.gz
+            ffmpeg-static-linux-x64.tar.gz.sha256
+          overwrite_files: true
