@@ -159,5 +159,36 @@ class DirectDownloaderTests(unittest.TestCase):
                     MODULE.download("https://8.8.8.8/video.mp4", Path(directory))
 
 
+    def test_browser_fallback_runs_only_after_normal_download_fails(self):
+        expected = {"path": "/tmp/browser-file.bin", "filename": "browser-file.bin"}
+        with patch.object(MODULE, "download", side_effect=RuntimeError("normal failed")) as normal:
+            with patch.object(MODULE, "download_with_browser", return_value=expected) as browser:
+                result = MODULE.download_with_fallback(
+                    "https://8.8.8.8/file.bin", Path("/tmp"), 32
+                )
+        self.assertEqual(result, expected)
+        normal.assert_called_once()
+        browser.assert_called_once()
+
+    def test_browser_fallback_is_skipped_when_normal_download_succeeds(self):
+        expected = {"path": "/tmp/normal-file.bin", "filename": "normal-file.bin"}
+        with patch.object(MODULE, "download", return_value=expected) as normal:
+            with patch.object(MODULE, "download_with_browser") as browser:
+                result = MODULE.download_with_fallback(
+                    "https://8.8.8.8/file.bin", Path("/tmp"), 32
+                )
+        self.assertEqual(result, expected)
+        normal.assert_called_once()
+        browser.assert_not_called()
+
+    def test_both_download_errors_are_reported(self):
+        with patch.object(MODULE, "download", side_effect=RuntimeError("normal failed")):
+            with patch.object(MODULE, "download_with_browser", side_effect=RuntimeError("browser failed")):
+                with self.assertRaisesRegex(RuntimeError, "normal failed.*browser failed"):
+                    MODULE.download_with_fallback(
+                        "https://8.8.8.8/file.bin", Path("/tmp"), 32
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
