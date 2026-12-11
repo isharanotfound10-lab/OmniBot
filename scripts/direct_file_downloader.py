@@ -285,7 +285,8 @@ def download_with_browser(url: str, output_dir: Path,
             if not destination.is_file() or destination.stat().st_size == 0:
                 raise RuntimeError("Chromium produced an empty download.")
 
-            sample = destination.open("rb").read(4096)
+            with destination.open("rb") as downloaded_file:
+                sample = downloaded_file.read(4096)
             content_type = ""
             if final_response is not None:
                 content_type = final_response.headers.get("content-type", "")
