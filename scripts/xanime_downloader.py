@@ -161,7 +161,7 @@ def inspect_gallery(url: str) -> dict[str, object]:
     failures: list[str] = []
     # Some series pages contain stale episode links (usually HTTP 404).
     # Keep the valid episodes instead of failing the entire inspection.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
         futures = {pool.submit(inspect_episode, episode): episode for episode in episodes}
         for future in concurrent.futures.as_completed(futures):
             episode = futures[future]
@@ -192,7 +192,7 @@ def download_with_ranges(
     destination: Path,
     total: int,
     referer: str,
-    connections: int = 16,
+    connections: int = 32,
 ) -> bool:
     """Try a 16-connection HTTP Range download; return False when unsupported."""
     if total < connections:
@@ -304,7 +304,7 @@ def download_episode(url: str, quality: str, output_dir: Path) -> Path:
             raise RuntimeError("The download endpoint returned HTML instead of a video file.")
         total = int(response.headers.get("Content-Length", "0") or 0)
         download_url = response.url
-        if total and download_with_ranges(download_url, temp, total, final_url, connections=16):
+        if total and download_with_ranges(download_url, temp, total, final_url, connections=32):
             temp.replace(destination)
         else:
             # Some mirrors ignore Range requests; safely fall back to one stream.
