@@ -4,6 +4,7 @@ import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { logger } from "../utils/logger.js";
+import { isBrokenSignalSessionRetryError } from "./session-recovery.js";
 
 // Baileys v6 may be exposed through a nested default export depending on
 // how Node resolves the package's CommonJS/ESM interop.
@@ -31,6 +32,8 @@ let activeSocket = null;
 let activeSaveCreds = null;
 let shutdownRequested = false;
 let shutdownHandlersRegistered = false;
+let fatalHandlersRegistered = false;
+let fatalRecoveryRequested = false;
 
 function registerShutdownHandlers() {
   if (shutdownHandlersRegistered) return;
@@ -68,6 +71,44 @@ function registerShutdownHandlers() {
 
   process.once("SIGINT", () => { void shutdown("SIGINT"); });
   process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+}
+
+
+function registerFatalErrorHandlers(sessionDir) {
+  if (fatalHandlersRegistered) return;
+  fatalHandlersRegistered = true;
+
+  const handleFatal = async (error, origin) => {
+    if (fatalRecoveryRequested) return;
+    fatalRecoveryRequested = true;
+
+    if (isBrokenSignalSessionRetryError(error)) {
+      logger.error(
+        { err: error, origin },
+        "Baileys failed its Signal retry request with bad-request/500. Treating the restored session as unusable and requesting fresh pairing."
+      );
+      try {
+        if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
+          await rm(process.env.OMNIBOT_SESSION_VALID_MARKER, { force: true });
+        }
+        if (process.env.OMNIBOT_SESSION_INVALID_MARKER) {
+          await writeFile(process.env.OMNIBOT_SESSION_INVALID_MARKER, new Date().toISOString(), { mode: 0o600 });
+        }
+        await rm(sessionDir, { recursive: true, force: true });
+        process.exit(42);
+      } catch (cleanupError) {
+        logger.fatal({ err: cleanupError, originalError: error }, "Could not invalidate the broken WhatsApp session");
+        process.exit(1);
+      }
+      return;
+    }
+
+    logger.fatal({ err: error, origin }, "Unhandled fatal error in WhatsApp connection");
+    process.exit(1);
+  };
+
+  process.once("uncaughtException", error => { void handleFatal(error, "uncaughtException"); });
+  process.once("unhandledRejection", reason => { void handleFatal(reason, "unhandledRejection"); });
 }
 
 if (typeof makeWASocket !== "function") {
@@ -119,10 +160,12 @@ export async function startWhatsApp({ config, createMessageHandler }) {
   activeSocket = sock;
   activeSaveCreds = saveCreds;
   registerShutdownHandlers();
+  registerFatalErrorHandlers(config.sessionDir);
 
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("messages.upsert", createMessageHandler(sock));
 
+  let readyNotified = false;
   let pairingRequested = false;
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr && method === "qr") {
@@ -149,6 +192,22 @@ export async function startWhatsApp({ config, createMessageHandler }) {
 
     if (connection === "open") {
       logger.info("WhatsApp connected successfully");
+      if (!readyNotified) {
+        readyNotified = true;
+        const ownerNumber = config.ownerNumbers.at(-1);
+        if (ownerNumber) {
+          try {
+            await sock.sendMessage(ownerNumber + "@s.whatsapp.net", {
+              text: "🤖 *OmniBot is ready!\n\n✅ WhatsApp connected successfully.\n🟢 I'm online and ready to use.\n\nType *.help* to see my commands."
+            });
+            logger.info("Sent the ready notification to the bot owner.");
+          } catch (error) {
+            logger.warn({ err: error }, "Could not send the ready notification to the bot owner");
+          }
+        } else {
+          logger.warn("No owner number is configured; skipping the ready notification.");
+        }
+      }
       if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
         try {
           await writeFile(process.env.OMNIBOT_SESSION_VALID_MARKER, new Date().toISOString(), { mode: 0o600 });

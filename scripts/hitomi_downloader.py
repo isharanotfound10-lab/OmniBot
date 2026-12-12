@@ -3,10 +3,13 @@
 import argparse
 import concurrent.futures
 import json
+import random
 import re
 import shutil
 import sys
 import time
+import email.utils
+import datetime
 import urllib.error
 import urllib.request
 import zipfile
@@ -20,7 +23,26 @@ HEADERS = {
     "Referer": "https://hitomi.la/",
 }
 
-def http_get(url, timeout=35, retries=3):
+def retry_delay(attempt, response=None):
+    """Honor Retry-After when present; otherwise use capped exponential backoff with jitter."""
+    if response is not None:
+        value = response.headers.get("Retry-After")
+        if value:
+            try:
+                return min(12.0, max(0.0, float(value)))
+            except (TypeError, ValueError):
+                try:
+                    retry_at = email.utils.parsedate_to_datetime(value)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=datetime.timezone.utc)
+                    return min(12.0, max(0.0, (retry_at - datetime.datetime.now(datetime.timezone.utc)).total_seconds()))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+    return min(4.0, 0.4 * (2 ** attempt)) + random.uniform(0.0, 0.25)
+
+
+def http_get(url, timeout=35, retries=5):
+    """GET with bounded retries for transient CDN/server failures."""
     last_error = None
     for attempt in range(retries):
         try:
@@ -34,10 +56,17 @@ def http_get(url, timeout=35, retries=3):
             if exc.code in (403, 404):
                 raise
             last_error = exc
+            delay = retry_delay(attempt, exc)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last_error = exc
+            delay = retry_delay(attempt)
         except Exception as exc:
             last_error = exc
+            delay = retry_delay(attempt)
         if attempt + 1 < retries:
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(delay)
+    if isinstance(last_error, urllib.error.HTTPError):
+        raise last_error
     raise RuntimeError(f"Request failed: {url}: {last_error}")
 
 def gallery_id(value):
@@ -91,7 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description="Download a Hitomi.la gallery as a ZIP archive.")
     parser.add_argument("gallery", help="Hitomi.la gallery URL or gallery ID")
     parser.add_argument("-o", "--output", default="downloads")
-    parser.add_argument("-t", "--threads", type=int, default=4)
+    parser.add_argument("-t", "--threads", type=int, default=6)
     parser.add_argument("--format", choices=("webp", "avif"), default="webp")
     args = parser.parse_args()
     try:
@@ -122,7 +151,7 @@ def main():
         servers.refresh()
         total = len(files)
         width = max(3, len(str(total)))
-        threads = max(1, min(args.threads, 12))
+        threads = max(1, min(args.threads, 8))
         print(f"[{gid}] {title} — {total} pages", flush=True)
 
         def fetch(item):
@@ -133,13 +162,35 @@ def main():
             target = work / f"{index + 1:0{width}d}.{ext}"
             if target.exists() and target.stat().st_size:
                 return
-            try:
-                data = http_get(servers.url(entry["hash"], ext))
-            except urllib.error.HTTPError as exc:
-                if exc.code != 403:
-                    raise
-                servers.refresh()
-                data = http_get(servers.url(entry["hash"], ext))
+            image_url = servers.url(entry["hash"], ext)
+            data = None
+            last_error = None
+            # Each image gets up to ten complete attempts. Keep the retry
+            # budget per image so one bad CDN response cannot cancel the gallery.
+            for attempt in range(10):
+                try:
+                    # Allow slow CDN responses enough time to finish downloading the image.
+                    data = http_get(image_url, timeout=90, retries=1)
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if isinstance(exc, urllib.error.HTTPError):
+                        if exc.code == 403:
+                            # Hitomi periodically rotates its image-server routing.
+                            try:
+                                servers.refresh()
+                                image_url = servers.url(entry["hash"], ext)
+                            except Exception as refresh_error:
+                                last_error = refresh_error
+                        elif exc.code in (500, 502, 503, 504):
+                            # Retry the same image through the other CDN edge.
+                            alternate = "w2." if "w1." in image_url else "w1."
+                            image_url = re.sub(r"[wa][12]\\.", alternate, image_url, count=1)
+                    if attempt < 9:
+                        delay = retry_delay(attempt, exc if isinstance(exc, urllib.error.HTTPError) else None)
+                        time.sleep(delay)
+            if data is None:
+                raise RuntimeError(f"Page {index + 1} failed after 10 attempts: {last_error}") from last_error
             temp = target.with_suffix(target.suffix + ".tmp")
             temp.write_bytes(data)
             temp.replace(target)
@@ -147,30 +198,58 @@ def main():
         failures = []
         completed = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
-            futures = [pool.submit(fetch, item) for item in enumerate(files)]
+            futures = {pool.submit(fetch, item): item[0] for item in enumerate(files)}
             for future in concurrent.futures.as_completed(futures):
                 try:
                     future.result()
                 except Exception as exc:
-                    failures.append(str(exc))
+                    failures.append((futures[future] + 1, str(exc)))
                 completed += 1
                 print(f"\rProgress: {completed}/{total} tasks | {len(failures)} failed", end="", flush=True)
         print()
-        if failures:
-            print(f"{len(failures)} page(s) failed. Re-run to retry; completed pages are kept.", file=sys.stderr)
-            for error in failures[:5]:
-                print(f" - {error}", file=sys.stderr)
-            return 1
+
+        # Package every image that succeeded. A few flaky CDN pages must not
+        # discard an otherwise useful large gallery download.
+        downloaded = []
+        missing_pages = []
+        for index in range(total):
+            matches = [p for p in work.glob(f"{index + 1:0{width}d}.*")
+                       if not p.name.endswith(".tmp") and p.is_file() and p.stat().st_size]
+            if matches:
+                downloaded.append(matches[0])
+            else:
+                missing_pages.append(index + 1)
+
+        if not downloaded:
+            for page_number, error in failures[:5]:
+                print(f" - Page {page_number}: {error}", file=sys.stderr)
+            raise RuntimeError(f"All {total} gallery images failed; there is no partial ZIP to send.")
+
         temp_zip = zip_path.with_suffix(".zip.part")
         with zipfile.ZipFile(temp_zip, "w", compression=zipfile.ZIP_STORED) as archive:
-            for index in range(total):
-                matches = [p for p in work.glob(f"{index + 1:0{width}d}.*") if not p.name.endswith(".tmp")]
-                if not matches:
-                    raise RuntimeError(f"Missing downloaded page {index + 1}.")
-                archive.write(matches[0], matches[0].name)
+            for image_path in downloaded:
+                archive.write(image_path, image_path.name)
+            if missing_pages:
+                manifest = (
+                    f"Hitomi gallery {gid} — partial download\n"
+                    f"Downloaded: {len(downloaded)}/{total} images\n"
+                    f"Missing page numbers: {', '.join(map(str, missing_pages))}\n"
+                    "Run the same gallery download again to retry missing pages.\n"
+                )
+                archive.writestr("MISSING PAGES.txt", manifest)
         temp_zip.replace(zip_path)
         shutil.rmtree(work, ignore_errors=True)
-        print(f"Finished: {zip_path}")
+
+        if missing_pages:
+            print(
+                f"PARTIAL: {len(downloaded)}/{total} pages downloaded; "
+                f"missing pages: {', '.join(map(str, missing_pages))}",
+                flush=True,
+            )
+            for page_number, error in failures[:5]:
+                print(f" - Page {page_number}: {error}", file=sys.stderr)
+        else:
+            print(f"Finished: {zip_path}")
         return 0
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)
