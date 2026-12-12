@@ -198,12 +198,7 @@ export async function startWhatsApp({ config, createMessageHandler }) {
         if (ownerNumber) {
           try {
             await sock.sendMessage(ownerNumber + "@s.whatsapp.net", {
-              text: "🤖 *OmniBot is ready!*
-
-✅ WhatsApp connected successfully.
-🟢 I'm online and ready to use.
-
-Type *.help* to see my commands."
+              text: "🤖 *OmniBot is ready!\\n\\n✅ WhatsApp connected successfully.\\n🟢 I'm online and ready to use.\\n\\nType *.help* to see my commands."
             });
             logger.info("Sent the ready notification to the bot owner.");
           } catch (error) {
