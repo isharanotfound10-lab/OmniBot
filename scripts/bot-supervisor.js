@@ -57,7 +57,8 @@ await new Promise((resolve, reject) => {
 const port = server.address().port;
 
 const bots = new Map(numbers.map((number, offset) => [offset + 1, {
-  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false
+  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false,
+  crashCount: 0, startedAt: 0, restartTimer: null
 }]));
 let shuttingDown = false;
 let startupComplete = false;
@@ -98,6 +99,7 @@ async function startBot(bot) {
     OMNIBOT_SESSION_INVALID_MARKER: path.join(process.env.RUNNER_TEMP || "/tmp", `omnibot-${bot.number}-invalid`)
   };
   bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  bot.startedAt = Date.now();
   const child = bot.child;
   const logPrefix = `[Bot ${bot.index} ${bot.number}] `;
   for (const stream of [child.stdout, child.stderr]) {
@@ -139,11 +141,42 @@ async function startBot(bot) {
       await startBot(bot);
       return;
     }
-    bot.status = code === 0 ? "stopped" : `failed (exit ${code ?? signal})`;
-    console.log(`[supervisor] Bot ${bot.index} exited: code=${code}, signal=${signal}`);
-    // A clean exit is the .shutdown path. Keep the supervisor alive while any
-    // selected account is still running, but finish the Actions job when the
-    // last selected bot has shut down.
+    const runtimeMs = bot.startedAt ? Date.now() - bot.startedAt : 0;
+    bot.startedAt = 0;
+    if (runtimeMs >= 120000) bot.crashCount = 0;
+
+    console.log(`[supervisor] Bot ${bot.index} exited: code=${code}, signal=${signal}, runtime=${Math.round(runtimeMs / 1000)}s`);
+
+    // A clean exit is intentional (.shutdown). Unexpected failures are
+    // restarted with bounded exponential backoff so transient Baileys errors
+    // do not leave an account silently dead while the Actions job stays alive.
+    if (code !== 0) {
+      bot.crashCount += 1;
+      const maxCrashRestarts = 8;
+      if (bot.crashCount <= maxCrashRestarts) {
+        const delayMs = Math.min(60000, 2000 * (2 ** (bot.crashCount - 1)));
+        bot.status = `crashed; retry ${bot.crashCount}/${maxCrashRestarts} in ${Math.ceil(delayMs / 1000)}s`;
+        console.warn(`[supervisor] Bot ${bot.index} will restart after an unexpected exit (attempt ${bot.crashCount}/${maxCrashRestarts}) in ${Math.ceil(delayMs / 1000)}s.`);
+        bot.restartTimer = setTimeout(async () => {
+          bot.restartTimer = null;
+          if (shuttingDown || bot.child) return;
+          try {
+            await startBot(bot);
+          } catch (error) {
+            bot.status = "restart failed";
+            console.error(`[supervisor] Could not restart Bot ${bot.index}: ${error.stack || error}`);
+          }
+        }, delayMs);
+        return;
+      }
+      bot.status = `failed after ${maxCrashRestarts} restart attempts (exit ${code ?? signal})`;
+      console.error(`[supervisor] Bot ${bot.index} reached the crash-restart limit; manual .rerun ${bot.index} is required.`);
+    } else {
+      bot.status = "stopped";
+      // A clean exit is the .shutdown path. Keep the supervisor alive while any
+      // selected account is still running, but finish the Actions job when the
+      // last selected bot has shut down.
+    }
     const noSelectedBotsRunning = startupComplete && selected.every(index => {
       const candidate = bots.get(index);
       return !candidate.child && !candidate.restartRequested &&
@@ -161,6 +194,13 @@ async function restartBot(bot) {
     return `Bot ${bot.index} was stopped; starting it now.`;
   }
   if (bot.restartRequested) return `Bot ${bot.index} is already restarting.`;
+  if (bot.restartTimer) {
+    clearTimeout(bot.restartTimer);
+    bot.restartTimer = null;
+    bot.crashCount = 0;
+    bot.status = "starting";
+    return `Bot ${bot.index} had a crash-restart queued; starting it immediately.`;
+  }
   bot.restartRequested = true;
   bot.status = "restarting";
   const child = bot.child;
