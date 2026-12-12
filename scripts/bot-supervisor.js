@@ -210,36 +210,52 @@ async function restartBot(bot) {
   return `Restart requested for Bot ${bot.index}. Its WhatsApp session will be saved before reconnecting.`;
 }
 
+async function dispatchUpdate(reason = "manual .update") {
+  const token = process.env.GITHUB_TOKEN;
+  const repository = process.env.GITHUB_REPOSITORY;
+  if (!token || !repository) {
+    throw new Error("Self-update is unavailable: the GitHub Actions token is missing.");
+  }
+  const ref = process.env.GITHUB_REF_NAME || "main";
+  const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "x-github-api-version": "2022-11-28"
+    },
+    body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+  });
+  if (response.status !== 204) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new Error(`GitHub could not queue the updated run (HTTP ${response.status}). ${detail}`);
+  }
+  console.log(`[supervisor] Workflow run queued (${reason}) from branch "${ref}" for accounts: ${selected.join(",")}`);
+  setTimeout(() => void shutdown("self-update dispatched: " + reason), 2500).unref();
+  return {
+    ok: true,
+    message: `🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest code on *${ref}*. No QR or pairing should be needed.`
+  };
+}
+
+async function runScheduledUpdate() {
+  if (shuttingDown) return;
+  try {
+    await dispatchUpdate("automatic 5-hour refresh");
+  } catch (error) {
+    console.error("[supervisor] Automatic 5-hour refresh could not be queued; retrying in 5 minutes:", error.message);
+    const retry = setTimeout(() => void runScheduledUpdate(), 5 * 60 * 1000);
+    retry.unref();
+  }
+}
+
 async function handleCommand(body) {
   const action = String(body.action || "");
   if (action === "status") return { ok: true, message: "🤖 *OmniBot status*\n" + statusText() };
   if (action === "update") {
-    const token = process.env.GITHUB_TOKEN;
-    const repository = process.env.GITHUB_REPOSITORY;
-    if (!token || !repository) {
-      throw new Error("Self-update is unavailable: the GitHub Actions token is missing.");
-    }
-    const ref = process.env.GITHUB_REF_NAME || "main";
-    const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "content-type": "application/json",
-        "x-github-api-version": "2022-11-28"
-      },
-      body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
-    });
-    if (response.status !== 204) {
-      const detail = (await response.text()).slice(0, 500);
-      throw new Error(`GitHub could not queue the updated run (HTTP ${response.status}). ${detail}`);
-    }
-    console.log(`[supervisor] Workflow run queued from branch "${ref}" for accounts: ${selected.join(",")}`);
-    setTimeout(() => void shutdown("self-update dispatched"), 2500).unref();
-    return {
-      ok: true,
-      message: `🚀 *Update queued!* I’ll save the WhatsApp session, stop this run, and restart from the latest code on *${ref}*. No QR or pairing should be needed.`
-    };
+    const result = await dispatchUpdate("manual .update");
+    return result;
   }
   if (action !== "rerun") throw new Error("Unknown supervisor command.");
   const target = String(body.target || "").toLowerCase();
@@ -285,6 +301,10 @@ console.log(`[supervisor] Managing ${numbers.length} configured account(s) in on
 console.log(`[supervisor] Initially starting account(s): ${selected.join(", ")}`);
 for (const index of selected) await startBot(bots.get(index));
 startupComplete = true;
+// Refresh the Actions runner before its six-hour hard limit. The new workflow
+// queues behind this run, allowing encrypted sessions to be saved first.
+const autoUpdateTimer = setTimeout(() => void runScheduledUpdate(), 5 * 60 * 60 * 1000);
+autoUpdateTimer.unref();
 // Handle a bot that exited cleanly while the remaining selected accounts were starting.
 if (selected.every(index => !bots.get(index).child && bots.get(index).status === "stopped")) {
   await shutdown("all selected bots stopped during startup");
