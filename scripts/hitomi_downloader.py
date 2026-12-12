@@ -165,9 +165,9 @@ def main():
             image_url = servers.url(entry["hash"], ext)
             data = None
             last_error = None
-            # Each image gets up to five complete attempts. Keep the retry
+            # Each image gets up to ten complete attempts. Keep the retry
             # budget per image so one bad CDN response cannot cancel the gallery.
-            for attempt in range(5):
+            for attempt in range(10):
                 try:
                     # Allow slow CDN responses enough time to finish downloading the image.
                     data = http_get(image_url, timeout=90, retries=1)
@@ -186,11 +186,11 @@ def main():
                             # Retry the same image through the other CDN edge.
                             alternate = "w2." if "w1." in image_url else "w1."
                             image_url = re.sub(r"[wa][12]\\.", alternate, image_url, count=1)
-                    if attempt < 4:
+                    if attempt < 9:
                         delay = retry_delay(attempt, exc if isinstance(exc, urllib.error.HTTPError) else None)
                         time.sleep(delay)
             if data is None:
-                raise RuntimeError(f"Page {index + 1} failed after 5 attempts: {last_error}") from last_error
+                raise RuntimeError(f"Page {index + 1} failed after 10 attempts: {last_error}") from last_error
             temp = target.with_suffix(target.suffix + ".tmp")
             temp.write_bytes(data)
             temp.replace(target)
