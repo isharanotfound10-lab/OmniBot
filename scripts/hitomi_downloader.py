@@ -3,10 +3,13 @@
 import argparse
 import concurrent.futures
 import json
+import random
 import re
 import shutil
 import sys
 import time
+import email.utils
+import datetime
 import urllib.error
 import urllib.request
 import zipfile
@@ -20,7 +23,26 @@ HEADERS = {
     "Referer": "https://hitomi.la/",
 }
 
-def http_get(url, timeout=35, retries=3):
+def retry_delay(attempt, response=None):
+    """Honor Retry-After when present; otherwise use capped exponential backoff with jitter."""
+    if response is not None:
+        value = response.headers.get("Retry-After")
+        if value:
+            try:
+                return min(12.0, max(0.0, float(value)))
+            except (TypeError, ValueError):
+                try:
+                    retry_at = email.utils.parsedate_to_datetime(value)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=datetime.timezone.utc)
+                    return min(12.0, max(0.0, (retry_at - datetime.datetime.now(datetime.timezone.utc)).total_seconds()))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+    return min(4.0, 0.4 * (2 ** attempt)) + random.uniform(0.0, 0.25)
+
+
+def http_get(url, timeout=35, retries=5):
+    """GET with bounded retries for transient CDN/server failures."""
     last_error = None
     for attempt in range(retries):
         try:
@@ -34,10 +56,17 @@ def http_get(url, timeout=35, retries=3):
             if exc.code in (403, 404):
                 raise
             last_error = exc
+            delay = retry_delay(attempt, exc)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last_error = exc
+            delay = retry_delay(attempt)
         except Exception as exc:
             last_error = exc
+            delay = retry_delay(attempt)
         if attempt + 1 < retries:
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(delay)
+    if isinstance(last_error, urllib.error.HTTPError):
+        raise last_error
     raise RuntimeError(f"Request failed: {url}: {last_error}")
 
 def gallery_id(value):
@@ -91,7 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description="Download a Hitomi.la gallery as a ZIP archive.")
     parser.add_argument("gallery", help="Hitomi.la gallery URL or gallery ID")
     parser.add_argument("-o", "--output", default="downloads")
-    parser.add_argument("-t", "--threads", type=int, default=4)
+    parser.add_argument("-t", "--threads", type=int, default=8)
     parser.add_argument("--format", choices=("webp", "avif"), default="webp")
     args = parser.parse_args()
     try:
@@ -122,7 +151,7 @@ def main():
         servers.refresh()
         total = len(files)
         width = max(3, len(str(total)))
-        threads = max(1, min(args.threads, 12))
+        threads = max(1, min(args.threads, 10))
         print(f"[{gid}] {title} — {total} pages", flush=True)
 
         def fetch(item):
@@ -133,13 +162,22 @@ def main():
             target = work / f"{index + 1:0{width}d}.{ext}"
             if target.exists() and target.stat().st_size:
                 return
+            image_url = servers.url(entry["hash"], ext)
             try:
-                data = http_get(servers.url(entry["hash"], ext))
+                data = http_get(image_url, timeout=45, retries=5)
             except urllib.error.HTTPError as exc:
-                if exc.code != 403:
+                if exc.code == 403:
+                    # Hitomi periodically rotates its image-server routing.
+                    servers.refresh()
+                    data = http_get(servers.url(entry["hash"], ext), timeout=45, retries=4)
+                elif exc.code in (500, 502, 503, 504):
+                    # A single CDN edge can return 503 while the other image
+                    # edge still serves the same hash/path.
+                    alternate = "w2." if "w1." in image_url else "w1."
+                    mirror_url = re.sub(r"w[12]\\.", alternate, image_url, count=1)
+                    data = http_get(mirror_url, timeout=45, retries=4)
+                else:
                     raise
-                servers.refresh()
-                data = http_get(servers.url(entry["hash"], ext))
             temp = target.with_suffix(target.suffix + ".tmp")
             temp.write_bytes(data)
             temp.replace(target)
