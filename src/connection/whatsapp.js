@@ -165,6 +165,7 @@ export async function startWhatsApp({ config, createMessageHandler }) {
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("messages.upsert", createMessageHandler(sock));
 
+  let readyNotified = false;
   let pairingRequested = false;
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr && method === "qr") {
@@ -191,6 +192,27 @@ export async function startWhatsApp({ config, createMessageHandler }) {
 
     if (connection === "open") {
       logger.info("WhatsApp connected successfully");
+      if (!readyNotified) {
+        readyNotified = true;
+        const ownerNumber = config.ownerNumbers.at(-1);
+        if (ownerNumber) {
+          try {
+            await sock.sendMessage(ownerNumber + "@s.whatsapp.net", {
+              text: "🤖 *OmniBot is ready!*
+
+✅ WhatsApp connected successfully.
+🟢 I'm online and ready to use.
+
+Type *.help* to see my commands."
+            });
+            logger.info("Sent the ready notification to the bot owner.");
+          } catch (error) {
+            logger.warn({ err: error }, "Could not send the ready notification to the bot owner");
+          }
+        } else {
+          logger.warn("No owner number is configured; skipping the ready notification.");
+        }
+      }
       if (process.env.OMNIBOT_SESSION_VALID_MARKER) {
         try {
           await writeFile(process.env.OMNIBOT_SESSION_VALID_MARKER, new Date().toISOString(), { mode: 0o600 });
