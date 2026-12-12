@@ -97,14 +97,14 @@ export default {
       }, { quoted: msg });
       if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the ZIP document upload.");
 
-      const pageMatch = stdout.match(/—\\s*(\\d+)\\s*pages/i);
-      const partialMatch = stdout.match(/PARTIAL:\\s*(\\d+)\\/(\\d+)\\s*pages downloaded;\\s*missing pages:\\s*([^\\r\\n]+)/i);
+      const pageMatch = stdout.match(/—\s*(\d+)\s*pages/i);
+      const partialMatch = stdout.match(/PARTIAL:\s*(\d+)\/(\d+)\s*pages downloaded;\s*missing pages:\s*([^\r\n]+)/i);
       if (partialMatch) {
         await editStatus(sock, chat, statusKey,
-          `⚠️ Hitomi.la partial gallery sent!\\nDownloaded: ${partialMatch[1]}/${partialMatch[2]} images\\nMissing pages: ${partialMatch[3]}\\nThe ZIP includes the successful images and a MISSING PAGES.txt list.\\nZIP size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+          `⚠️ Hitomi.la partial gallery sent!\nDownloaded: ${partialMatch[1]}/${partialMatch[2]} images\nMissing pages: ${partialMatch[3]}\nThe ZIP includes the successful images and a MISSING PAGES.txt list.\nZIP size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
       } else {
         await editStatus(sock, chat, statusKey,
-          `✅ Hitomi.la gallery sent!\\n${pageMatch ? `Images: ${pageMatch[1]}\\n` : ""}ZIP size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+          `✅ Hitomi.la gallery sent!\n${pageMatch ? `Images: ${pageMatch[1]}\n` : ""}ZIP size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
       }
     } catch (error) {
       const detail = String(error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
