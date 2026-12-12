@@ -174,7 +174,7 @@ def main():
                     # A single CDN edge can return 503 while the other image
                     # edge still serves the same hash/path.
                     alternate = "w2." if "w1." in image_url else "w1."
-                    mirror_url = re.sub(r"w[12]\\.", alternate, image_url, count=1)
+                    mirror_url = re.sub(r"w[12]\.", alternate, image_url, count=1)
                     data = http_get(mirror_url, timeout=45, retries=4)
                 else:
                     raise
