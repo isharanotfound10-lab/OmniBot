@@ -189,17 +189,19 @@ async function startBot(bot) {
 }
 
 async function restartBot(bot) {
-  if (!bot.child) {
-    await startBot(bot);
-    return `Bot ${bot.index} was stopped; starting it now.`;
-  }
   if (bot.restartRequested) return `Bot ${bot.index} is already restarting.`;
   if (bot.restartTimer) {
     clearTimeout(bot.restartTimer);
     bot.restartTimer = null;
     bot.crashCount = 0;
-    bot.status = "starting";
+    bot.status = "stopped";
+    await startBot(bot);
     return `Bot ${bot.index} had a crash-restart queued; starting it immediately.`;
+  }
+  if (!bot.child) {
+    bot.crashCount = 0;
+    await startBot(bot);
+    return `Bot ${bot.index} was stopped; starting it now.`;
   }
   bot.restartRequested = true;
   bot.status = "restarting";
