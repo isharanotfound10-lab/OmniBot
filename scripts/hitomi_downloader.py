@@ -169,7 +169,8 @@ def main():
             # budget per image so one bad CDN response cannot cancel the gallery.
             for attempt in range(5):
                 try:
-                    data = http_get(image_url, timeout=45, retries=1)
+                    # Allow slow CDN responses enough time to finish downloading the image.
+                    data = http_get(image_url, timeout=90, retries=1)
                     break
                 except Exception as exc:
                     last_error = exc
