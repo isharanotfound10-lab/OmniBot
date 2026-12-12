@@ -12,7 +12,7 @@
     "dev": "node --watch src/index.js",
     "generate-session-key": "node scripts/generate-session-key.js",
     "test": "node --test",
-    "check": "node --check scripts/bot-supervisor.js && node --check src/core/supervisor-client.js && node --check scripts/session-store.js && node --check scripts/generate-session-key.js && node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/core/message-handler.js && node --check src/plugins/download/d.js && node --check src/plugins/download/r34dl.js && node --check src/plugins/download/hldl.js && node --check src/plugins/download/hitomi.js && node --check src/plugins/download/xanimedl.js && node --check src/plugins/download/xanime.js && node --check src/plugins/download/h2r.js && node --check src/plugins/download/r34.js",
+    "check": "node --check scripts/bot-supervisor.js && node --check src/core/supervisor-client.js && node --check scripts/session-store.js && node --check scripts/generate-session-key.js && node --check src/index.js && node --check src/connection/whatsapp.js && node --check src/core/message-handler.js && node --check src/plugins/utility/jid-forward.js && node --check src/plugins/download/d.js && node --check src/plugins/download/r34dl.js && node --check src/plugins/download/hldl.js && node --check src/plugins/download/hitomi.js && node --check src/plugins/download/xanimedl.js && node --check src/plugins/download/xanime.js && node --check src/plugins/download/h2r.js && node --check src/plugins/download/r34.js",
     "start:multi": "node scripts/bot-supervisor.js"
   },
   "dependencies": {
