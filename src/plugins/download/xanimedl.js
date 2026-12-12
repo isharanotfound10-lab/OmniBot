@@ -212,7 +212,12 @@ export default {
         promptKey: status?.key,
         createdAt: Date.now()
       });
-      await editStatus(sock, chat, status?.key, episodeMenu(episodes));
+      const skipped = Array.isArray(data.skipped_episodes) ? data.skipped_episodes : [];
+      const skippedNotice = skipped.length
+        ? "\\n\\n⚠️ " + skipped.length + " unavailable episode page(s) were skipped. Showing the " +
+          episodes.length + " episode(s) that could be inspected."
+        : "";
+      await editStatus(sock, chat, status?.key, episodeMenu(episodes) + skippedNotice);
     } catch (error) {
       await reply("❌ Could not inspect the XAnime episode page.\n" +
         String(error.message || "Unknown error").slice(0, 700));
