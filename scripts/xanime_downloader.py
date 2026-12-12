@@ -159,7 +159,9 @@ def inspect_gallery(url: str) -> dict[str, object]:
 
     results: list[dict[str, object]] = []
     failures: list[str] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    # Some series pages contain stale episode links (usually HTTP 404).
+    # Keep the valid episodes instead of failing the entire inspection.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
         futures = {pool.submit(inspect_episode, episode): episode for episode in episodes}
         for future in concurrent.futures.as_completed(futures):
             episode = futures[future]
@@ -169,8 +171,9 @@ def inspect_gallery(url: str) -> dict[str, object]:
                 failures.append(f"{episode['label']}: {exc}")
 
     results.sort(key=lambda item: (float(str(item["number"])), str(item["url"])))
-    if failures:
-        raise RuntimeError("Could not check every episode's qualities: " + " | ".join(failures[:5]))
+    if not results:
+        details = " | ".join(failures[:5])
+        raise RuntimeError("Could not inspect any episode pages." + ((" " + details) if details else ""))
 
     common = set(ALLOWED_QUALITIES)
     for item in results:
@@ -180,6 +183,7 @@ def inspect_gallery(url: str) -> dict[str, object]:
         "title": clean_text(soup.title.get_text(" ", strip=True)) if soup.title else "XAnime",
         "episodes": results,
         "common_qualities": [q for q in ALLOWED_QUALITIES if q in common],
+        "skipped_episodes": failures,
     }
 
 
