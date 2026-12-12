@@ -7,7 +7,7 @@ function inspectError(error, seen = new Set(), depth = 0) {
   seen.add(error);
   const parts = [];
   for (const key of ["message", "stack", "name", "statusCode", "data"]) {
-    if (error[key] !== undefined) parts.push(String(error[key]));
+    if (error[key] !== undefined) parts.push(`${key}: ${String(error[key])}`);
   }
   for (const key of ["output", "cause", "data", "error"]) {
     if (error[key] && typeof error[key] === "object") {
