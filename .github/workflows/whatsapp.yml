@@ -1,0 +1,311 @@
+name: OmniBot WhatsApp
+
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: "Accounts to start initially: all, 1, 2, or 1,2. Other configured bots can be started later with .rerun."
+        required: true
+        default: "all"
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: omnibot-whatsapp
+  cancel-in-progress: false
+
+jobs:
+  whatsapp:
+    name: OmniBot (single runner, multiple bots)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read and validate bot accounts
+        id: config
+        env:
+          ACCOUNT_SELECTION: ${{ inputs.accounts }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOT_NUMBERS=""
+          BOT_NUMBER=""
+          OWNER_NUMBER=""
+          AUTH_METHOD="pairing"
+          PREFIX="."
+          while IFS='=' read -r key value || [[ -n "${key:-}" ]]; do
+            key="$(printf '%s' "${key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            value="$(printf '%s' "${value:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [[ -z "$key" || "$key" == \\#* ]] && continue
+            case "$key" in
+              BOT_NUMBERS) BOT_NUMBERS="$value" ;;
+              BOT_NUMBER) BOT_NUMBER="$value" ;;
+              OWNER_NUMBER) OWNER_NUMBER="$value" ;;
+              AUTH_METHOD) AUTH_METHOD="$value" ;;
+              PREFIX) PREFIX="$value" ;;
+            esac
+          done < settings.txt
+          if [[ -n "$BOT_NUMBERS" ]]; then IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          elif [[ -n "$BOT_NUMBER" ]]; then numbers=("$BOT_NUMBER")
+          else echo "::error::Set BOT_NUMBERS in settings.txt."; exit 1; fi
+          if (( ${#numbers[@]} > 20 )); then echo "::error::Maximum 20 bot accounts."; exit 1; fi
+          declare -A seen=()
+          normalized=()
+          for i in "${!numbers[@]}"; do
+            number="$(printf '%s' "${numbers[$i]}" | tr -d '[:space:]')"
+            if [[ ! "$number" =~ ^[0-9]{8,15}$ ]]; then echo "::error::Invalid phone number at account $((i+1))."; exit 1; fi
+            if [[ -n "${seen[$number]:-}" ]]; then echo "::error::Duplicate phone number: $number"; exit 1; fi
+            seen[$number]=1
+            normalized+=("$number")
+          done
+          if [[ ! "$AUTH_METHOD" =~ ^(qr|pairing|both)$ ]]; then echo "::error::AUTH_METHOD must be qr, pairing, or both."; exit 1; fi
+          selection="$(printf '%s' "${ACCOUNT_SELECTION:-all}" | tr -d '[:space:]')"
+          if [[ "$selection" == "all" ]]; then
+            selected="$(seq -s, 1 "${#normalized[@]}")"
+          else
+            IFS=',' read -ra requested <<< "$selection"
+            declare -A selected_seen=()
+            for index in "${requested[@]}"; do
+              if [[ ! "$index" =~ ^[1-9][0-9]*$ ]] || (( index > ${#normalized[@]} )); then echo "::error::Invalid account selection '$index'."; exit 1; fi
+              if [[ -n "${selected_seen[$index]:-}" ]]; then echo "::error::Duplicate account selection '$index'."; exit 1; fi
+              selected_seen[$index]=1
+            done
+            selected="$(IFS=,; echo "${requested[*]}")"
+          fi
+          numbers_csv="$(IFS=,; echo "${normalized[*]}")"
+          {
+            echo "BOT_NUMBERS=$numbers_csv"
+            echo "OWNER_NUMBER=$OWNER_NUMBER"
+            echo "AUTH_METHOD=$AUTH_METHOD"
+            echo "PREFIX=$PREFIX"
+            echo "OMNIBOT_START_ACCOUNTS=$selected"
+          } >> "$GITHUB_ENV"
+          echo "Configured ${#normalized[@]} account(s); initially starting: $selected"
+
+      - name: Check session encryption key
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          if [ "${#SESSION_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo "::error::Add SESSION_ENCRYPTION_KEY in repository Actions secrets."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install bot and downloader dependencies
+        run: |
+          npm install --no-audit --no-fund
+          python -m pip install -r requirements-download.txt
+
+      - name: Restore encrypted WhatsApp sessions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p auth_info
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          declare -A restored=()
+          declare -A invalidated=()
+          repo_restore="$RUNNER_TEMP/repo-session-restore"
+          rm -rf "$repo_restore"
+          mkdir -p "$repo_restore"
+
+          # The dedicated bot-sessions branch is the primary, persistent store.
+          if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
+            echo "Found encrypted sessions in the bot-sessions branch."
+            if git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$repo_restore"; then
+              for number in "${numbers[@]}"; do
+                account_id="$(printf '%s' "$number" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
+                folder="$repo_restore/sessions/$account_id"
+                if [ -f "$folder/session.invalid" ]; then
+                  invalidated[$number]=1
+                elif [ -f "$folder/session.enc" ]; then
+                  mkdir -p "auth_info/$number"
+                  node scripts/session-store.js decrypt "$folder/session.enc" "auth_info/$number"
+                  restored[$number]=1
+                  echo "Restored saved login for account $number from repository storage."
+                fi
+              done
+            fi
+          else
+            # One-time migration path: recover the newest existing Actions artifact.
+            echo "No bot-sessions branch yet; checking older Actions artifacts for migration."
+            mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
+            for run_id in "${run_ids[@]}"; do
+              unified="$RUNNER_TEMP/restore-unified-$run_id"
+              rm -rf "$unified"; mkdir -p "$unified"
+              if gh run download "$run_id" --name omnibot-sessions --dir "$unified" >/dev/null 2>&1; then
+                for number in "${numbers[@]}"; do
+                  [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
+                  folder="$unified/$number"
+                  if [ -f "$folder/session.invalid" ]; then invalidated[$number]=1; continue; fi
+                  if [ -f "$folder/session.enc" ]; then
+                    mkdir -p "auth_info/$number"
+                    node scripts/session-store.js decrypt "$folder/session.enc" "auth_info/$number"
+                    restored[$number]=1
+                    echo "Migrated saved login for account $number from an Actions artifact."
+                  fi
+                done
+              fi
+              for number in "${numbers[@]}"; do
+                [[ -n "${restored[$number]:-}" || -n "${invalidated[$number]:-}" ]] && continue
+                legacy="$RUNNER_TEMP/restore-$number-$run_id"
+                rm -rf "$legacy"; mkdir -p "$legacy"
+                if gh run download "$run_id" --name "omnibot-session-$number" --dir "$legacy" >/dev/null 2>&1; then
+                  if [ -f "$legacy/session.invalid" ]; then invalidated[$number]=1
+                  elif [ -f "$legacy/session.enc" ]; then
+                    mkdir -p "auth_info/$number"
+                    node scripts/session-store.js decrypt "$legacy/session.enc" "auth_info/$number"
+                    restored[$number]=1
+                    echo "Migrated legacy saved login for account $number."
+                  fi
+                fi
+              done
+              all_done=true
+              for number in "${numbers[@]}"; do
+                if [[ -z "${restored[$number]:-}" && -z "${invalidated[$number]:-}" ]]; then all_done=false; fi
+              done
+              [[ "$all_done" == true ]] && break
+            done
+          fi
+
+          for number in "${numbers[@]}"; do
+            if [[ -n "${invalidated[$number]:-}" ]]; then
+              echo "::warning::Account $number has an invalidated session and needs fresh pairing."
+            elif [[ -z "${restored[$number]:-}" ]]; then
+              echo "No saved session for account $number; pairing may be required."
+            fi
+          done
+
+      - name: Restore bundled Playwright and Chromium
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/ms-playwright" /tmp/playwright-bundle
+          if gh release download playwright-chromium-v1 --repo "$GITHUB_REPOSITORY" --pattern "playwright-chromium-linux-x64.zip" --dir /tmp/playwright-bundle; then
+            unzip -oq /tmp/playwright-bundle/playwright-chromium-linux-x64.zip -d /tmp/playwright-bundle
+            python -m pip install --no-index --find-links=/tmp/playwright-bundle/wheels -r requirements-browser.txt
+            cp -a /tmp/playwright-bundle/ms-playwright/. "$HOME/.cache/ms-playwright/"
+          else
+            echo "::warning::Browser bundle unavailable; installing Playwright and Chromium."
+            python -m pip install -r requirements-browser.txt
+            python -m playwright install chromium --only-shell
+          fi
+          if ! python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'; then
+            python -m playwright install-deps chromium
+            python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()'
+          fi
+
+      - name: Run all selected bots under one supervisor
+        id: supervisor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP"
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          for number in "${numbers[@]}"; do
+            rm -f "$RUNNER_TEMP/omnibot-$number-valid" "$RUNNER_TEMP/omnibot-$number-invalid"
+          done
+          timeout --signal=INT --kill-after=30s 350m node scripts/bot-supervisor.js
+          status=$?
+          if [[ "$status" -eq 124 || "$status" -eq 130 || "$status" -eq 143 ]]; then
+            echo "Supervisor reached its graceful shutdown checkpoint."
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Prepare encrypted session backups
+        if: always()
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/session-backup"
+          rm -rf "$backup"; mkdir -p "$backup"
+          IFS=',' read -ra numbers <<< "$BOT_NUMBERS"
+          for number in "${numbers[@]}"; do
+            mkdir -p "$backup/$number"
+            valid="$RUNNER_TEMP/omnibot-$number-valid"
+            invalid="$RUNNER_TEMP/omnibot-$number-invalid"
+            if [ -f "$valid" ] && [ -d "auth_info/$number" ]; then
+              node scripts/session-store.js encrypt "auth_info/$number" "$backup/$number/session.enc"
+              echo "Encrypted connected session for $number."
+            elif [ -f "$invalid" ]; then
+              touch "$backup/$number/session.invalid"
+              echo "::warning::Saved invalidation marker for $number; previous rejected session will not be restored."
+            else
+              rmdir "$backup/$number" 2>/dev/null || true
+              echo "No newly validated session for $number; leaving its previous artifact untouched."
+            fi
+          done
+          find "$backup" -mindepth 1 -maxdepth 1 -type d -empty -delete
+
+      - name: Save encrypted WhatsApp sessions to repository
+        if: always()
+        env:
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/session-backup"
+          if [[ ! -d "$backup" ]] || ! find "$backup" -type f -print -quit | grep -q .; then
+            echo "No session changes to save."
+            exit 0
+          fi
+
+          store="$RUNNER_TEMP/repo-session-store"
+          rm -rf "$store"
+          mkdir -p "$store/sessions"
+
+          # Start from the previous snapshot so accounts not changed in this run survive.
+          if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
+            git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$store" || true
+            mkdir -p "$store/sessions"
+          fi
+
+          # Replace only accounts for which this run produced a new encrypted session
+          # or an invalidation marker. Other account backups remain untouched.
+          while IFS= read -r -d '' account_dir; do
+            account="$(basename "$account_dir")"
+            account_id="$(printf '%s' "$account" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
+            rm -rf "$store/sessions/$account_id"
+            mkdir -p "$store/sessions"
+            cp -a "$account_dir" "$store/sessions/$account_id"
+          done < <(find "$backup" -mindepth 1 -maxdepth 1 -type d -print0)
+
+          # Keep the branch as a single-snapshot store: force-update one commit
+          # rather than growing a commit/history entry for every six-hour run.
+          git checkout --orphan bot-sessions
+          git clean -fdx
+          mkdir -p sessions
+          cp -a "$store/sessions/." sessions/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sessions
+          if git diff --cached --quiet; then
+            echo "Encrypted session snapshot is unchanged."
+            exit 0
+          fi
+          git commit -m "Update encrypted WhatsApp session snapshot"
+          git push --force origin HEAD:refs/heads/bot-sessions
+          echo "Encrypted WhatsApp sessions saved to the bot-sessions branch."
