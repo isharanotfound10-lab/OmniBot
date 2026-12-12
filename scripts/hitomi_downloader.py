@@ -120,7 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description="Download a Hitomi.la gallery as a ZIP archive.")
     parser.add_argument("gallery", help="Hitomi.la gallery URL or gallery ID")
     parser.add_argument("-o", "--output", default="downloads")
-    parser.add_argument("-t", "--threads", type=int, default=8)
+    parser.add_argument("-t", "--threads", type=int, default=6)
     parser.add_argument("--format", choices=("webp", "avif"), default="webp")
     args = parser.parse_args()
     try:
@@ -151,7 +151,7 @@ def main():
         servers.refresh()
         total = len(files)
         width = max(3, len(str(total)))
-        threads = max(1, min(args.threads, 10))
+        threads = max(1, min(args.threads, 8))
         print(f"[{gid}] {title} — {total} pages", flush=True)
 
         def fetch(item):
