@@ -185,30 +185,58 @@ def main():
         failures = []
         completed = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
-            futures = [pool.submit(fetch, item) for item in enumerate(files)]
+            futures = {pool.submit(fetch, item): item[0] for item in enumerate(files)}
             for future in concurrent.futures.as_completed(futures):
                 try:
                     future.result()
                 except Exception as exc:
-                    failures.append(str(exc))
+                    failures.append((futures[future] + 1, str(exc)))
                 completed += 1
                 print(f"\rProgress: {completed}/{total} tasks | {len(failures)} failed", end="", flush=True)
         print()
-        if failures:
-            print(f"{len(failures)} page(s) failed. Re-run to retry; completed pages are kept.", file=sys.stderr)
-            for error in failures[:5]:
-                print(f" - {error}", file=sys.stderr)
-            return 1
+
+        # Package every image that succeeded. A few flaky CDN pages must not
+        # discard an otherwise useful large gallery download.
+        downloaded = []
+        missing_pages = []
+        for index in range(total):
+            matches = [p for p in work.glob(f"{index + 1:0{width}d}.*")
+                       if not p.name.endswith(".tmp") and p.is_file() and p.stat().st_size]
+            if matches:
+                downloaded.append(matches[0])
+            else:
+                missing_pages.append(index + 1)
+
+        if not downloaded:
+            for page_number, error in failures[:5]:
+                print(f" - Page {page_number}: {error}", file=sys.stderr)
+            raise RuntimeError(f"All {total} gallery images failed; there is no partial ZIP to send.")
+
         temp_zip = zip_path.with_suffix(".zip.part")
         with zipfile.ZipFile(temp_zip, "w", compression=zipfile.ZIP_STORED) as archive:
-            for index in range(total):
-                matches = [p for p in work.glob(f"{index + 1:0{width}d}.*") if not p.name.endswith(".tmp")]
-                if not matches:
-                    raise RuntimeError(f"Missing downloaded page {index + 1}.")
-                archive.write(matches[0], matches[0].name)
+            for image_path in downloaded:
+                archive.write(image_path, image_path.name)
+            if missing_pages:
+                manifest = (
+                    f"Hitomi gallery {gid} — partial download\n"
+                    f"Downloaded: {len(downloaded)}/{total} images\n"
+                    f"Missing page numbers: {', '.join(map(str, missing_pages))}\n"
+                    "Run the same gallery download again to retry missing pages.\n"
+                )
+                archive.writestr("MISSING PAGES.txt", manifest)
         temp_zip.replace(zip_path)
         shutil.rmtree(work, ignore_errors=True)
-        print(f"Finished: {zip_path}")
+
+        if missing_pages:
+            print(
+                f"PARTIAL: {len(downloaded)}/{total} pages downloaded; "
+                f"missing pages: {', '.join(map(str, missing_pages))}",
+                flush=True,
+            )
+            for page_number, error in failures[:5]:
+                print(f" - Page {page_number}: {error}", file=sys.stderr)
+        else:
+            print(f"Finished: {zip_path}")
         return 0
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)
