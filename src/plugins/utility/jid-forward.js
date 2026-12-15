@@ -17,6 +17,20 @@ function getQuotedMessage(msg) {
   };
 }
 
+function getJidContext(msg) {
+  return msg?.message?.extendedTextMessage?.contextInfo
+    || msg?.message?.imageMessage?.contextInfo
+    || msg?.message?.videoMessage?.contextInfo
+    || msg?.message?.documentMessage?.contextInfo
+    || msg?.message?.audioMessage?.contextInfo
+    || msg?.message?.stickerMessage?.contextInfo
+    || null;
+}
+
+function canonicalJid(jid) {
+  return String(jid || "").replace(/:\\d+(?=@)/, "");
+}
+
 function resolveTarget(input) {
   const value = String(input || "").trim();
   if (!value) throw new Error("Enter a WhatsApp JID or phone number.");
@@ -36,8 +50,13 @@ export default {
   description: "Show a chat JID or forward one or multiple original messages",
   async execute({ reply, args, command, sock, msg, chat, senderJid, messageCache, text }) {
     if (command === "jid") {
-      const jid = chat.endsWith("@g.us") ? chat : (senderJid || chat);
-      return sock.sendMessage(chat, { text: jid }, { quoted: msg });
+      const jidContext = getJidContext(msg);
+      // A DM's remoteJid is the contact, never senderJid (which is the bot on its own messages).
+      // In groups, show the group unless the command is a reply to a participant's message.
+      const jid = chat.endsWith("@g.us")
+        ? (jidContext?.participant || jidContext?.participantAlt || chat)
+        : chat;
+      return sock.sendMessage(chat, { text: canonicalJid(jid) }, { quoted: msg });
     }
 
     const rawCommand = String(text || "").trim();
