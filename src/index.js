@@ -6,6 +6,7 @@ import { loadPlugins } from "./core/plugin-loader.js";
 import { createCommandHandler } from "./core/command-handler.js";
 import { createMessageHandler } from "./core/message-handler.js";
 import { RateLimiter } from "./core/rate-limiter.js";
+import { MessageCache } from "./core/message-cache.js";
 import { logger } from "./utils/logger.js";
 
 async function main() {
@@ -18,6 +19,10 @@ async function main() {
   const plugins = await loadPlugins(pluginDir, logger);
   const commandHandler = createCommandHandler({ plugins, prefix: config.prefix, logger });
   const rateLimiter = new RateLimiter(config.commandCooldownMs);
+  // The cache lives inside the per-account session directory, so the existing
+  // encrypted bot-sessions backup preserves it across GitHub Actions restarts.
+  const messageCache = new MessageCache(config.sessionDir);
+  await messageCache.load();
 
   logger.info({ count: plugins.length, prefix: config.prefix }, "OmniBot initialized");
 
@@ -27,6 +32,7 @@ async function main() {
       sock,
       commandHandler: context => commandHandler({ ...context, plugins, config }),
       rateLimiter,
+      messageCache,
       config,
       logger
     })
