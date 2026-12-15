@@ -57,7 +57,43 @@ test("matches and restores original messages from the persistent cache", async (
   }
 });
 
-test("refuses ambiguous duplicate matches before forwarding", async () => {
+
+test("matches a single plain copied message without timestamp or sender", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
+  try {
+    const cache = new MessageCache(directory);
+    await cache.add([{
+      key: { remoteJid: "12345-678@g.us", participant: "94770000000@s.whatsapp.net", id: "plain-1", fromMe: false },
+      pushName: "Alex",
+      messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { conversation: "copied plain text" }
+    }]);
+    const result = await cache.find("12345-678@g.us", "copied plain text");
+    assert.equal(result.messages.length, 1);
+    assert.equal(result.messages[0].key.id, "plain-1");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("matches multiple plain copied messages in clipboard order", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
+  try {
+    const cache = new MessageCache(directory);
+    const timestamp = Math.floor(Date.now() / 1000);
+    await cache.add(["first", "second"].map((body, index) => ({
+      key: { remoteJid: "12345-678@g.us", participant: "94770000000@s.whatsapp.net", id: `plain-${index}`, fromMe: false },
+      pushName: "Alex",
+      messageTimestamp: timestamp + index,
+      message: { conversation: body }
+    })));
+    const result = await cache.find("12345-678@g.us", "first\\nsecond");
+    assert.deepEqual(result.messages.map(message => message.key.id), ["plain-0", "plain-1"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+\ntest("refuses ambiguous duplicate matches before forwarding", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
   try {
     const cache = new MessageCache(directory);
