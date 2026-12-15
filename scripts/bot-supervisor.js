@@ -57,7 +57,7 @@ await new Promise((resolve, reject) => {
 const port = server.address().port;
 
 const bots = new Map(numbers.map((number, offset) => [offset + 1, {
-  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false
+  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false, crashCount: 0, startedAt: 0
 }]));
 let shuttingDown = false;
 let startupComplete = false;
@@ -98,6 +98,7 @@ async function startBot(bot) {
     OMNIBOT_SESSION_INVALID_MARKER: path.join(process.env.RUNNER_TEMP || "/tmp", `omnibot-${bot.number}-invalid`)
   };
   bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  bot.startedAt = Date.now();
   const child = bot.child;
   const logPrefix = `[Bot ${bot.index} ${bot.number}] `;
   for (const stream of [child.stdout, child.stderr]) {
