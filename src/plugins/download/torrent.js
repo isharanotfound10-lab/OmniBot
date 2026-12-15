@@ -32,7 +32,7 @@ function walkFiles(directory) {
   });
 }
 
-function runAria2(source, outputDir, selectedIndex, onProgress) {
+function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
   return new Promise((resolve, reject) => {
     const args = [
       "--dir=" + outputDir,
@@ -51,7 +51,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       "--retry-wait=5",
       "--connect-timeout=30",
       "--timeout=60",
-      "--summary-interval=2",
+      "--summary-interval=5",
       "--log=" + path.join(outputDir, "aria2.log"),
       "--log-level=notice",
       "--console-log-level=notice",
@@ -76,6 +76,8 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       for (const line of lines) {
         const match = line.match(/\((\d+(?:\.\d+)?)%\)/);
         if (match) onProgress?.(Number(match[1]));
+        const peers = line.match(/CN:(\d+)\s+SD:(\d+)\s+DL:([^\s\]]+)/);
+        if (peers) onPeers?.({ connections: Number(peers[1]), seeds: Number(peers[2]), speed: peers[3] });
       }
     });
     child.stderr.on("data", chunk => {
@@ -147,6 +149,14 @@ export default {
     let statusKey;
     let lastPercent = -1;
     let lastEditAt = 0;
+    let lastStatusText = "";
+    let heartbeat;
+    const updateStatus = async text => {
+      if (text === lastStatusText) return;
+      lastStatusText = text;
+      lastEditAt = Date.now();
+      try { await editStatus(sock, chat, statusKey, text); } catch {}
+    };
     try {
       if (!source) {
         const mediaMessage = directDocument ? msg : {
@@ -176,15 +186,20 @@ export default {
         ? "🧲 Torrent added. Connecting to peers and downloading…"
         : "🧲 Torrent added. Downloading selected file #" + selectedIndex + "…");
       statusKey = status?.key;
+      lastStatusText = "🧲 Torrent added. Waiting for aria2 to contact trackers and peers…";
+      heartbeat = setInterval(() => {
+        if (Date.now() - lastEditAt >= 25000) {
+          void updateStatus("⏳ Torrent is still running, but aria2 has not reported progress yet. Checking trackers/peers…");
+        }
+      }, 10000);
 
       await runAria2(source, workDir, selectedIndex, async percent => {
         const now = Date.now();
         if (percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         lastPercent = percent;
-        lastEditAt = now;
-        try {
-          await editStatus(sock, chat, statusKey, "📥 Torrent downloading… " + percent.toFixed(1) + "%");
-        } catch {}
+        await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
+      }, async peers => {
+        await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
       });
 
       const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
@@ -226,6 +241,7 @@ export default {
       try { await editStatus(sock, chat, statusKey, "❌ Torrent download failed.\n" + detail); }
       catch { await reply("❌ Torrent download failed.\n" + detail); }
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       await rm(workDir, { recursive: true, force: true });
     }
   }
