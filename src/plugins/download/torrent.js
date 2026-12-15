@@ -26,7 +26,7 @@ function walkFiles(directory) {
     for (const entry of entries) {
       const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory()) files.push(...await walkFiles(fullPath));
-      else if (entry.isFile() && !entry.name.endsWith(".aria2")) files.push(fullPath);
+      else if (entry.isFile() && !entry.name.endsWith(".aria2") && entry.name !== "aria2.log") files.push(fullPath);
     }
     return files;
   });
@@ -98,7 +98,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       else {
         const logPath = path.join(outputDir, "aria2.log");
         readFile(logPath, "utf8").catch(() => "").then(log => {
-          const detail = [output, log].join("\\n").trim().split("\\n").slice(-12).join("\\n");
+          const detail = [output, log].join("\n").trim().split("\n").slice(-12).join("\n");
           reject(new Error((detail || "aria2 download failed with exit code " + code).slice(-1600)));
         });
       }
