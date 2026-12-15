@@ -87,13 +87,14 @@ test("matches multiple plain copied messages in clipboard order", async () => {
       messageTimestamp: timestamp + index,
       message: { conversation: body }
     })));
-    const result = await cache.find("12345-678@g.us", "first\\nsecond");
+    const result = await cache.find("12345-678@g.us", "first\nsecond");
     assert.deepEqual(result.messages.map(message => message.key.id), ["plain-0", "plain-1"]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-\ntest("refuses ambiguous duplicate matches before forwarding", async () => {
+
+test("refuses ambiguous duplicate matches before forwarding", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
   try {
     const cache = new MessageCache(directory);
