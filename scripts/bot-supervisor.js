@@ -57,7 +57,7 @@ await new Promise((resolve, reject) => {
 const port = server.address().port;
 
 const bots = new Map(numbers.map((number, offset) => [offset + 1, {
-  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false, crashCount: 0, startedAt: 0
+  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false, crashCount: 0, startedAt: 0, readyAt: 0
 }]));
 let shuttingDown = false;
 let startupComplete = false;
@@ -99,6 +99,7 @@ async function startBot(bot) {
   };
   bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   bot.startedAt = Date.now();
+  bot.readyAt = 0;
   const child = bot.child;
   const logPrefix = `[Bot ${bot.index} ${bot.number}] `;
   for (const stream of [child.stdout, child.stderr]) {
@@ -108,7 +109,14 @@ async function startBot(bot) {
       pending += chunk;
       const lines = pending.split("\n");
       pending = lines.pop() || "";
-      for (const line of lines) console.log(logPrefix + line);
+      for (const line of lines) {
+        console.log(logPrefix + line);
+        if (line.includes("WhatsApp connected successfully")) {
+          bot.readyAt = Date.now();
+          bot.status = "connected";
+          console.log(`[supervisor] Bot ${bot.index} is connected to WhatsApp.`);
+        }
+      }
     });
     stream.on("end", () => { if (pending) console.log(logPrefix + pending); });
   }
@@ -140,8 +148,12 @@ async function startBot(bot) {
       await startBot(bot);
       return;
     }
-    const uptime = Date.now() - bot.startedAt;
-    if (uptime >= 5 * 60 * 1000) bot.crashCount = 0;
+    // Only forgive previous crashes after the bot was actually connected and
+    // stayed connected for 10 minutes. Process uptime alone is misleading:
+    // Baileys can open the socket, fail during startup queries, and remain
+    // partially initialized.
+    const stableConnection = bot.readyAt > 0 && Date.now() - bot.readyAt >= 10 * 60 * 1000;
+    if (stableConnection) bot.crashCount = 0;
 
     // Exit code 0 is an intentional .shutdown. Unexpected non-zero exits
     // (including transient WhatsApp/Baileys errors) are restarted automatically.
