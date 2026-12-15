@@ -17,6 +17,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install aria2 torrent client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aria2
+          aria2c --version
       - name: Install Node dependencies
         run: npm install --no-audit --no-fund
       - name: Install downloader dependencies
