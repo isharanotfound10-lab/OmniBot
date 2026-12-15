@@ -7,7 +7,7 @@ import { sessionKey, storeSession } from "../../core/reply-session.js";
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_search.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
-const TTL = 20 * 60 * 1000;
+const TTL = 10 * 60 * 1000;
 const SORTS = {
   newest: "post_date",
   views: "video_viewed",
@@ -82,14 +82,14 @@ function buildFilterMenu(query, groups, sort) {
   lines.push("Example: 2,2,1 · Reply 0 to skip a section.");
   if (sort !== "post_date") lines.push("Sorting: " + sort);
   lines.push("Multiple choices in one section: use + (example: 1+3).");
-  lines.push("This selection expires in 20 minutes.");
+  lines.push("This selection expires in 10 minutes.");
   return lines.join("\n").slice(0, 4000);
 }
 
 function buildResultsMenu(results, page, totalPages, chunkIndex = 0) {
   const heading = "🔎 Rule34Video — search results (Page " + page +
     (totalPages > page ? "/" + totalPages : "") + ")\n\n";
-  const footer = "\n\nReply with a video number to download it.\nThis selection expires in 20 minutes.";
+  const footer = "\n\nReply with a video number to download it.\nThis selection expires in 10 minutes.";
   const chunks = [];
   let current = [], length = heading.length;
   for (const item of results) {
@@ -233,7 +233,8 @@ async function handleReply(ctx, stateKey, current, answer) {
   if (!/^\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
   const index = Number(answer) - 1;
   if (index < 0 || index >= current.results.length) return reply("❌ Choose a video from 1 to " + current.results.length + ".");
-  pending.delete(stateKey);
+  // Keep the original results session alive so more than one result can be selected.
+  // It expires naturally after TTL, or is replaced when the user loads another page.
   await deleteMessage(sock, chat, msg?.key);
   const downloader = plugins?.find(plugin => plugin.name === "r34dl");
   if (!downloader) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
