@@ -51,7 +51,7 @@ function artistMenu(items) {
 }
 function qualityMenu(options) {
   return ["🎞️ Rule34Video Artist Gallery — choose a quality", "",
-    ...options.map((x, i) => (i + 1) + ". " + x.quality + " — " + x.size),
+    ...options.map((x, i) => (i + 1) + ". " + x.quality),
     "", "This quality will be used for every video where it is available.",
     "Videos without that quality will be skipped and listed in the final status."].join("\n");
 }
