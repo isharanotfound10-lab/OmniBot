@@ -114,6 +114,10 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     browser: ["Ubuntu", "Chrome", "20.0.04"],
     markOnlineOnConnect: false,
     syncFullHistory: false,
+    // These optional parity queries (props, blocklist, privacy) are not needed
+    // for command handling. A timeout in any one of them leaves the socket open
+    // but can make startup look unhealthy; disable the fire-and-forget batch.
+    fireInitQueries: false,
     generateHighQualityLinkPreview: false
   });
   activeSocket = sock;
