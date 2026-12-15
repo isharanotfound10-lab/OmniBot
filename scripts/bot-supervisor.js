@@ -115,6 +115,11 @@ async function startBot(bot) {
           bot.readyAt = Date.now();
           bot.status = "connected";
           console.log(`[supervisor] Bot ${bot.index} is connected to WhatsApp.`);
+        } else if (line.includes("WhatsApp connection closed")) {
+          // Do not report a stale connected state while Baileys is reconnecting.
+          bot.readyAt = 0;
+          bot.status = "reconnecting";
+          console.warn(`[supervisor] Bot ${bot.index} lost its WhatsApp connection; waiting for reconnect.`);
         }
       }
     });
