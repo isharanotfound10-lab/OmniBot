@@ -57,7 +57,7 @@ await new Promise((resolve, reject) => {
 const port = server.address().port;
 
 const bots = new Map(numbers.map((number, offset) => [offset + 1, {
-  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false
+  index: offset + 1, number, child: null, status: "stopped", restartRequested: false, intentionalStop: false, crashCount: 0, startedAt: 0
 }]));
 let shuttingDown = false;
 let startupComplete = false;
@@ -98,6 +98,7 @@ async function startBot(bot) {
     OMNIBOT_SESSION_INVALID_MARKER: path.join(process.env.RUNNER_TEMP || "/tmp", `omnibot-${bot.number}-invalid`)
   };
   bot.child = spawn(process.execPath, ["src/index.js"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  bot.startedAt = Date.now();
   const child = bot.child;
   const logPrefix = `[Bot ${bot.index} ${bot.number}] `;
   for (const stream of [child.stdout, child.stderr]) {
@@ -139,17 +140,34 @@ async function startBot(bot) {
       await startBot(bot);
       return;
     }
-    bot.status = code === 0 ? "stopped" : `failed (exit ${code ?? signal})`;
-    console.log(`[supervisor] Bot ${bot.index} exited: code=${code}, signal=${signal}`);
-    // A clean exit is the .shutdown path. Keep the supervisor alive while any
-    // selected account is still running, but finish the Actions job when the
-    // last selected bot has shut down.
+    const uptime = Date.now() - bot.startedAt;
+    if (uptime >= 5 * 60 * 1000) bot.crashCount = 0;
+
+    // Exit code 0 is an intentional .shutdown. Unexpected non-zero exits
+    // (including transient WhatsApp/Baileys errors) are restarted automatically.
+    if (code !== 0) {
+      bot.crashCount += 1;
+      const delay = Math.min(60_000, 2_000 * (2 ** Math.min(bot.crashCount - 1, 5)));
+      bot.status = `crashed (exit ${code ?? signal}); retrying in ${Math.ceil(delay / 1000)}s`;
+      console.error(`[supervisor] Bot ${bot.index} exited unexpectedly (code=${code}, signal=${signal}); restart ${bot.crashCount} in ${Math.ceil(delay / 1000)}s.`);
+      await sleep(delay);
+      if (!shuttingDown && !bot.restartRequested) {
+        bot.status = "restarting after crash";
+        await startBot(bot);
+      }
+      return;
+    }
+
+    bot.status = "stopped";
+    console.log(`[supervisor] Bot ${bot.index} exited cleanly: code=0, signal=${signal}`);
+    // A clean exit is the .shutdown path. Finish the Actions job only when
+    // every selected bot has stopped intentionally.
     const noSelectedBotsRunning = startupComplete && selected.every(index => {
       const candidate = bots.get(index);
       return !candidate.child && !candidate.restartRequested &&
-        !["starting", "running", "restarting", "pairing again"].includes(candidate.status);
+        !["starting", "running", "restarting", "pairing again", "restarting after crash"].includes(candidate.status);
     });
-    if (code === 0 && noSelectedBotsRunning) {
+    if (noSelectedBotsRunning) {
       await shutdown("all selected bots stopped");
     }
   });

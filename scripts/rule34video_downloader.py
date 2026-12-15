@@ -239,7 +239,7 @@ def download_with_ranges(
 
 
 def download_option(session: requests.Session, page_url: str,
-                    option: dict[str, str], output_dir: Path) -> Path:
+                    option: dict[str, str], output_dir: Path, connections: int = 16) -> Path:
     headers = dict(DOWNLOAD_HEADERS)
     headers["Referer"] = page_url
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -260,7 +260,7 @@ def download_option(session: requests.Session, page_url: str,
 
     destination = output_dir / filename
     if total > 10 * 1024 * 1024:
-        if download_with_ranges(session, download_url, destination, total, page_url, connections=16):
+        if download_with_ranges(session, download_url, destination, total, page_url, connections=connections):
             return destination
 
     # Small files, unknown lengths, and servers without Range support use
@@ -296,6 +296,7 @@ def main() -> int:
     parser.add_argument("--quality", help="Quality to download, e.g. 1080p or 720p")
     parser.add_argument("-o", "--output", default=".", help="Output folder (default: current folder)")
     parser.add_argument("--cookies", help="Optional Netscape-format cookies.txt exported from your browser")
+    parser.add_argument("--connections", type=int, default=16, help="Parallel byte-range connections (1-32; default 16)")
     args = parser.parse_args()
 
     try:
@@ -314,7 +315,8 @@ def main() -> int:
             return 0
         selected = choose_option(options, args.quality)
         print(f"\nDownloading {selected['quality']} ({selected['size']})...")
-        path = download_option(session, page_url, selected, Path(args.output))
+        connections = max(1, min(args.connections, 32))
+        path = download_option(session, page_url, selected, Path(args.output), connections=connections)
         print(f"Saved: {path.resolve()}")
         return 0
     except KeyboardInterrupt:
