@@ -174,7 +174,7 @@ export default {
         } catch {}
       });
 
-      const files = (await walkFiles(workDir)).filter(file => !file.endsWith(".torrent"));
+      const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
       if (!files.length) throw new Error("aria2 finished, but no downloaded files were found.");
       if (selectedIndex !== null && files.length > 1) {
         throw new Error("The selected-file download returned more than one file. Try another file index.");
