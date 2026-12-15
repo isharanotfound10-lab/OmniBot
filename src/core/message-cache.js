@@ -193,7 +193,7 @@ export class MessageCache {
 
       // If the clipboard contains several plain-text messages, treat each non-empty
       // line as one message. Every line must match exactly one cached original.
-      const plainLines = String(clipboardText).split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+      const plainLines = String(clipboardText).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       if (plainLines.length < 2) return parsed;
       const selected = [];
       const used = new Set();
