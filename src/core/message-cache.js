@@ -180,7 +180,40 @@ export class MessageCache {
   async find(chat, clipboardText) {
     await this.load();
     const parsed = parseClipboard(clipboardText);
-    if (parsed.error) return parsed;
+    if (parsed.error) {
+      // Some clipboard/share actions copy only message text, without sender/time.
+      // First try the entire copied block as one message (supports multiline bodies).
+      const whole = this.records.filter(record =>
+        record.chat === chat && normalize(record.body) === normalize(clipboardText)
+      );
+      if (whole.length === 1) return { messages: [this.decode(whole[0])] };
+      if (whole.length > 1) {
+        return { error: "That copied text matches multiple messages. Copy the timestamp/sender details so I can identify the originals safely." };
+      }
+
+      // If the clipboard contains several plain-text messages, treat each non-empty
+      // line as one message. Every line must match exactly one cached original.
+      const plainLines = String(clipboardText).split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+      if (plainLines.length < 2) return parsed;
+      const selected = [];
+      const used = new Set();
+      for (const line of plainLines) {
+        const candidates = this.records.filter(record =>
+          record.chat === chat && !used.has(record.id) && normalize(record.body) === normalize(line)
+        );
+        if (candidates.length !== 1) {
+          return {
+            error: candidates.length
+              ? "A copied line matches multiple messages. Copy timestamp/sender details to identify it safely."
+              : `I couldn't find this copied line in the recent cache: "${line.slice(0, 80)}". Nothing was forwarded.`
+          };
+        }
+        used.add(candidates[0].id);
+        selected.push(this.decode(candidates[0]));
+      }
+      return { messages: selected };
+    }
+
     const selected = [];
     const used = new Set();
     for (const line of parsed.messages) {
