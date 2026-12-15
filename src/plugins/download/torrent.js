@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { downloadMediaMessage } from "@whiskeysockets/baileys";
-import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
@@ -40,17 +40,21 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       "--file-allocation=none",
       "--seed-time=0",
       "--seed-ratio=0.0",
-      "--bt-stop-timeout=30",
       "--bt-max-peers=32",
       "--enable-dht=true",
       "--enable-peer-exchange=true",
       "--bt-enable-lpd=true",
+      "--bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,https://tracker.tamersunion.org:443/announce",
+      "--bt-tracker-connect-timeout=15",
+      "--bt-tracker-timeout=30",
       "--max-tries=5",
       "--retry-wait=5",
       "--connect-timeout=30",
       "--timeout=60",
       "--summary-interval=2",
-      "--console-log-level=warn",
+      "--log=" + path.join(outputDir, "aria2.log"),
+      "--log-level=notice",
+      "--console-log-level=notice",
       "--show-console-readout=true",
       "--download-result=hide",
       "--enable-color=false",
@@ -91,7 +95,13 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
     });
     child.on("close", code => {
       if (code === 0) resolve(output);
-      else reject(new Error((output.trim().split("\n").slice(-5).join("\n") || "aria2 download failed with exit code " + code).slice(-1000)));
+      else {
+        const logPath = path.join(outputDir, "aria2.log");
+        readFile(logPath, "utf8").catch(() => "").then(log => {
+          const detail = [output, log].join("\\n").trim().split("\\n").slice(-12).join("\\n");
+          reject(new Error((detail || "aria2 download failed with exit code " + code).slice(-1600)));
+        });
+      }
     });
   });
 }
