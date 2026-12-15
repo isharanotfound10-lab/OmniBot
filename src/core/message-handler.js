@@ -26,9 +26,14 @@ function matchesOwnerNumber(jid, ownerNumbers) {
   return owners.some(owner => number === String(owner || "").replace(/\D/g, ""));
 }
 
-export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger }) {
+export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger, messageCache }) {
   return async function onMessage({ messages, type }) {
     if (type !== "notify") return;
+    try {
+      await messageCache?.add(messages || []);
+    } catch (error) {
+      logger.warn({ err: error }, "Could not persist recent WhatsApp messages for .forward");
+    }
     for (const msg of messages || []) {
       if (!msg.message || msg.key?.remoteJid === "status@broadcast") continue;
       const chat = msg.key.remoteJid;
@@ -109,7 +114,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         logger.warn({ err: error }, "Could not react to incoming command");
       }
 
-      await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger, prefix: activePrefix });
+      await commandHandler({ sock, msg, chat, sender, senderJid, text, isGroup, isOwner: owner, reply, logger, prefix: activePrefix, messageCache });
     }
   };
 }
