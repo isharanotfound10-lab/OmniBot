@@ -28,12 +28,13 @@ function matchesOwnerNumber(jid, ownerNumbers) {
 
 export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger, messageCache }) {
   return async function onMessage({ messages, type }) {
-    if (type !== "notify") return;
+    if (type !== "notify" && type !== "append") return;
     try {
       await messageCache?.add(messages || []);
     } catch (error) {
       logger.warn({ err: error }, "Could not persist recent WhatsApp messages for .forward");
     }
+    if (type !== "notify") return;
     for (const msg of messages || []) {
       if (!msg.message || msg.key?.remoteJid === "status@broadcast") continue;
       const chat = msg.key.remoteJid;
