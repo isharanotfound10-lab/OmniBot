@@ -4,7 +4,6 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 
 const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024);
-const pending = new Map();
 
 function normalizeSource(value) {
   const input = String(value || "").trim();
@@ -26,7 +25,7 @@ function walkFiles(directory) {
     for (const entry of entries) {
       const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory()) files.push(...await walkFiles(fullPath));
-      else if (entry.isFile() && !entry.name.endsWith(".aria2") && !entry.endsWith?.(".torrent")) files.push(fullPath);
+      else if (entry.isFile() && !entry.name.endsWith(".aria2")) files.push(fullPath);
     }
     return files;
   });
