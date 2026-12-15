@@ -5,12 +5,9 @@ import { stdin as input, stdout as output } from "node:process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { logger } from "../utils/logger.js";
 
-// Baileys v6 may be exposed through a nested default export depending on
-// how Node resolves the package's CommonJS/ESM interop.
-const makeWASocket =
-  baileys.default?.default ??
-  baileys.default ??
-  baileys.makeWASocket;
+// Baileys 7 is ESM-only. Keep the named/default resolution explicit so a
+// package export change fails immediately instead of starting a broken bot.
+const makeWASocket = baileys.makeWASocket ?? baileys.default;
 
 const DisconnectReason =
   baileys.DisconnectReason ??
@@ -75,7 +72,7 @@ if (typeof makeWASocket !== "function") {
 }
 if (typeof fetchLatestWaWebVersion !== "function" ||
     typeof useMultiFileAuthState !== "function") {
-  throw new TypeError("Could not resolve required Baileys v6 exports.");
+  throw new TypeError("Could not resolve required Baileys v7 exports.");
 }
 
 async function chooseAuthMethod(config, registered) {
@@ -114,6 +111,10 @@ export async function startWhatsApp({ config, createMessageHandler }) {
     browser: ["Ubuntu", "Chrome", "20.0.04"],
     markOnlineOnConnect: false,
     syncFullHistory: false,
+    // These optional parity queries (props, blocklist, privacy) are not needed
+    // for command handling. A timeout in any one of them leaves the socket open
+    // but can make startup look unhealthy; disable the fire-and-forget batch.
+    fireInitQueries: false,
     generateHighQualityLinkPreview: false
   });
   activeSocket = sock;
