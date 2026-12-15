@@ -189,7 +189,7 @@ export default {
       await editStatus(sock, chat, statusKey,
         "✅ Rule34Video artist gallery sent!\nArtist: " + current.artist.title +
         "\nQuality: " + current.quality + "\nVideos archived: " + result.video_count +
-        "\nPages: " + pages.join(", ") + skipped);
+        "\nPages: " + pages.join(", ") + skipped + (result.files.length > 1 ? "\nJoin .zip.part files in order before extracting." : ""));
     } catch (error) {
       await editStatus(sock, chat, statusKey,
         "❌ Rule34Video artist gallery failed.\n" + String(error.message || error).slice(0, 700));
