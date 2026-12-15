@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseClipboard } from "../src/core/message-cache.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { MessageCache, parseClipboard } from "../src/core/message-cache.js";
 
 test("parses multiple WhatsApp copied message lines", () => {
   const result = parseClipboard(
@@ -27,4 +30,47 @@ test("rejects a mixed or unrecognized clipboard instead of guessing", () => {
 test("rejects empty clipboard text", () => {
   const result = parseClipboard("");
   assert.match(result.error, /paste the copied message lines/i);
+});
+
+test("matches and restores original messages from the persistent cache", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
+  try {
+    const cache = new MessageCache(directory);
+    const timestamp = Math.floor(Date.parse("2026-12-15T14:34:00Z") / 1000);
+    await cache.add([{
+      key: { remoteJid: "12345-678@g.us", participant: "94770000000@s.whatsapp.net", id: "message-1", fromMe: false },
+      pushName: "ProGooner",
+      messageTimestamp: timestamp,
+      message: { conversation: "hello from the group" }
+    }]);
+
+    const restoredCache = new MessageCache(directory);
+    const result = await restoredCache.find(
+      "12345-678@g.us",
+      "[12/15, 20:04] ProGooner: hello from the group"
+    );
+    assert.equal(result.messages.length, 1);
+    assert.equal(result.messages[0].key.id, "message-1");
+    assert.equal(result.messages[0].message.conversation, "hello from the group");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("refuses ambiguous duplicate matches before forwarding", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "omnibot-message-cache-"));
+  try {
+    const cache = new MessageCache(directory);
+    const timestamp = Math.floor(Date.parse("2026-12-15T14:34:00Z") / 1000);
+    await cache.add(["one", "two"].map(id => ({
+      key: { remoteJid: "12345-678@g.us", participant: "94770000000@s.whatsapp.net", id, fromMe: false },
+      pushName: "ProGooner",
+      messageTimestamp: timestamp,
+      message: { conversation: "same text" }
+    })));
+    const result = await cache.find("12345-678@g.us", "[12/15, 20:04] ProGooner: same text");
+    assert.match(result.error, /matches 2 messages/i);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
