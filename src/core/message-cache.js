@@ -12,8 +12,25 @@ function timestampOf(message) {
   return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : 0;
 }
 
-function textOf(message) {
+function unwrapContent(message) {
+  let content = message?.message || {};
+  for (let depth = 0; depth < 5; depth += 1) {
+    const wrapped = content.ephemeralMessage?.message
+      || content.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+  return content;
+}
+
+function isViewOnce(message) {
   const content = message?.message || {};
+  return Boolean(message?.key?.isViewOnce || content.viewOnceMessage
+    || content.viewOnceMessageV2 || content.viewOnceMessageV2Extension);
+}
+
+function textOf(message) {
+  const content = unwrapContent(message);
   const body = content.conversation
     || content.extendedTextMessage?.text
     || content.imageMessage?.caption
@@ -142,7 +159,7 @@ export class MessageCache {
     for (const message of messages || []) {
       const chat = message?.key?.remoteJid;
       const id = message?.key?.id;
-      if (!chat || !id || !message.message || chat === "status@broadcast") continue;
+      if (!chat || !id || !message.message || chat === "status@broadcast" || isViewOnce(message)) continue;
       let encoded;
       try {
         encoded = Buffer.from(proto.WebMessageInfo.encode(message).finish()).toString("base64");
