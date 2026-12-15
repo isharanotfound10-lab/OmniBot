@@ -43,7 +43,7 @@ def artist_suggestions(query):
         directory = str(row.get("dir") or "").strip()
         if title and (ident or directory):
             items.append({"id": ident, "title": title, "dir": directory,
-                          "slug": slugify(directory or title)})
+                          "slug": slugify(title)})
     return items[:15]
 
 def parse_video_cards(soup):
