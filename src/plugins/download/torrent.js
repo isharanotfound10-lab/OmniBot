@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { downloadMediaMessage } from "@whiskeysockets/baileys";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
@@ -38,6 +39,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       "--continue=true",
       "--file-allocation=none",
       "--seed-time=0",
+      "--seed-ratio=0.0",
       "--bt-stop-timeout=30",
       "--bt-max-peers=40",
       "--max-tries=5",
@@ -106,10 +108,21 @@ export default {
     const selectionMatch = input.match(/\s+(\d+)\s*$/);
     const selectedIndex = selectionMatch ? Number(selectionMatch[1]) : null;
     const sourceText = selectionMatch ? input.slice(0, selectionMatch.index).trim() : input;
+    const directDocument = msg?.message?.documentMessage;
+    const quotedContext = msg?.message?.extendedTextMessage?.contextInfo
+      || msg?.message?.imageMessage?.contextInfo
+      || msg?.message?.videoMessage?.contextInfo;
+    const quotedDocument = quotedContext?.quotedMessage?.documentMessage;
+    const attachment = directDocument || quotedDocument;
+    const attachmentName = attachment?.fileName || "";
+    const isTorrentAttachment = Boolean(attachment &&
+      (/\.torrent$/i.test(attachmentName) || /bittorrent|x-bittorrent/i.test(attachment.mimetype || "")));
     let source;
     try {
-      if (!sourceText) throw new Error("Usage: .torrent <magnet link | info hash | .torrent URL> [file index]");
-      source = normalizeSource(sourceText);
+      if (!sourceText && !isTorrentAttachment) {
+        throw new Error("Usage: .torrent <magnet link | info hash | .torrent URL> [file index], or send/reply to a .torrent file with caption .torrent");
+      }
+      source = sourceText ? normalizeSource(sourceText) : null;
       if (selectedIndex !== null && (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex > 9999)) {
         throw new Error("File index must be a number from 0 to 9999.");
       }
@@ -122,6 +135,30 @@ export default {
     let lastPercent = -1;
     let lastEditAt = 0;
     try {
+      if (!source) {
+        const mediaMessage = directDocument ? msg : {
+          key: {
+            remoteJid: chat,
+            id: quotedContext?.stanzaId,
+            participant: quotedContext?.participant
+          },
+          message: quotedContext?.quotedMessage
+        };
+        if (!mediaMessage?.message?.documentMessage) {
+          throw new Error("Could not read the attached .torrent document.");
+        }
+        const declaredSize = Number(attachment.fileLength || 0);
+        if (declaredSize > 10 * 1024 * 1024) {
+          throw new Error("The .torrent file is unexpectedly large (maximum 10 MB).");
+        }
+        const torrentBytes = await downloadMediaMessage(mediaMessage, "buffer", {});
+        if (!Buffer.isBuffer(torrentBytes) || !torrentBytes.length || torrentBytes.length > 10 * 1024 * 1024) {
+          throw new Error("The attached .torrent file is empty or exceeds 10 MB.");
+        }
+        source = path.join(workDir, "input.torrent");
+        await writeFile(source, torrentBytes);
+      }
+
       const status = await reply(selectedIndex === null
         ? "🧲 Torrent added. Connecting to peers and downloading…"
         : "🧲 Torrent added. Downloading selected file #" + selectedIndex + "…");
