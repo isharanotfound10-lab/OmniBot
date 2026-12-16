@@ -13,25 +13,51 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 def extract_results(page):
     return page.evaluate("""() => {
       const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
-      const links = [...document.querySelectorAll('a[href*="/gallery/"]')];
       const seen = new Set(), out = [];
-      for (const a of links) {
-        const u = new URL(a.href, location.href);
-        if (u.origin !== location.origin || !/^\\/gallery\\/\\d+\\/?$/.test(u.pathname) || seen.has(u.href)) continue;
-        seen.add(u.href);
-        let card = a;
-        for (let n = 0; n < 5 && card.parentElement; n++) {
-          if (card.querySelector('img') && (card.innerText || '').trim().length > 8) card = card.parentElement;
-          else break;
+      const cards = [...document.querySelectorAll('.lc_galleries .thumb')];
+
+      for (const card of cards) {
+        const galleryLink = card.querySelector('a[href*="/gallery/"]');
+        if (!galleryLink) continue;
+        const u = new URL(galleryLink.href, location.href);
+        if (u.origin !== location.origin || !/^\\/gallery\\/\\d+\\/?$/.test(u.pathname)) continue;
+        const canonicalUrl = new URL(u.pathname.endsWith('/') ? u.pathname : u.pathname + '/', location.origin).href;
+        if (seen.has(canonicalUrl)) continue;
+        seen.add(canonicalUrl);
+
+        const titleLink = card.querySelector('.caption .g_title a, .g_title a, h2 a');
+        const img = card.querySelector('.inner_thumb img, img');
+        const title = clean(titleLink?.innerText || titleLink?.getAttribute('title') ||
+                            galleryLink.getAttribute('title') || img?.alt);
+        if (!title) continue;
+
+        out.push({
+          title,
+          url: canonicalUrl,
+          metadata: clean(card.innerText),
+          cover: img?.currentSrc || img?.src || ''
+        });
+      }
+
+      // Fallback for markup variants that retain gallery links but not .thumb cards.
+      if (!cards.length) {
+        for (const a of document.querySelectorAll('a[href*="/gallery/"]')) {
+          const u = new URL(a.href, location.href);
+          if (u.origin !== location.origin || !/^\\/gallery\\/\\d+\\/?$/.test(u.pathname)) continue;
+          const canonicalUrl = new URL(u.pathname.endsWith('/') ? u.pathname : u.pathname + '/', location.origin).href;
+          if (seen.has(canonicalUrl)) continue;
+          const card = a.closest('.thumb') || a.parentElement;
+          const titleLink = card?.querySelector('.caption .g_title a, .g_title a, h2 a');
+          const img = card?.querySelector('img') || a.querySelector('img');
+          const title = clean(titleLink?.innerText || titleLink?.getAttribute('title') ||
+                              a.innerText || a.getAttribute('title') || img?.alt);
+          if (!title) continue;
+          seen.add(canonicalUrl);
+          out.push({title, url:canonicalUrl, metadata:clean(card?.innerText || a.innerText), cover:img?.currentSrc || img?.src || ''});
         }
-        const img = card.querySelector('img');
-        const title = clean(a.innerText || a.getAttribute('title') || a.querySelector('img')?.alt || img?.alt);
-        const metadata = clean(card.innerText);
-        if (title) out.push({title, url: u.href, metadata, cover: img?.currentSrc || img?.src || ''});
       }
       return out;
     }""")
-
 
 def capture_results(page, screenshot_path):
     # Capture only HentaiFox's gallery-results container.
