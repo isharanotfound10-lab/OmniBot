@@ -251,7 +251,7 @@ export default {
         try {
           await editStatus(sock, chat, promptKey,
             "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
-            (completed + 1) + "/" + episodes.length);
+            (episodeIndex + 1) + "/" + episodes.length);
           const mediaResult = await runPython(enginePath, ["media", episode.url]);
           const media = parseJson(mediaResult.stdout, "HentaiGasm media resolver");
           const downloadResult = await runPython(downloaderPath, [
@@ -284,7 +284,7 @@ export default {
 
           await editStatus(sock, chat, promptKey,
             "📤 HentaiGasm — uploading " + episode.title + "…\nEpisode " +
-            (completed + 1) + "/" + episodes.length);
+            (episodeIndex + 1) + "/" + episodes.length);
           const sent = await sock.sendMessage(chat, {
             document: { url: filePath },
             mimetype: "video/mp4",
