@@ -1,0 +1,275 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
+
+const enginePath = fileURLToPath(new URL("../../../scripts/hentaigasm_engine.py", import.meta.url));
+const downloaderPath = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
+const pending = new Map();
+const active = new Set();
+const TTL = 20 * 60 * 1000;
+const MAX_VIDEO_BYTES = 1_800_000_000;
+
+function runPython(script, args, onProgress) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", buffer = "";
+    child.stdout.on("data", chunk => {
+      const value = chunk.toString();
+      stdout += value;
+      buffer += value;
+      const lines = buffer.split(/[\r\n]+/);
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        const match = line.match(/Downloaded\s+([\d.]+)\s*\/\s*([\d.]+)\s*MB\s*\(([\d.]+)%\)/i);
+        if (match) Promise.resolve(onProgress?.({
+          downloaded: Number(match[1]), total: Number(match[2]), percent: Number(match[3])
+        })).catch(() => {});
+      }
+    });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error((stderr || stdout || "Python task failed").trim().slice(-1200)));
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+function parseJson(stdout, label) {
+  try { return JSON.parse(stdout.trim()); }
+  catch { throw new Error(label + " returned invalid JSON."); }
+}
+
+function keyFor(chat, senderJid, sender) {
+  return chat + ":" + (senderJid || sender);
+}
+
+async function deleteMessage(sock, chat, key) {
+  if (key) try { await sock.sendMessage(chat, { delete: key }); } catch {}
+}
+
+async function editStatus(sock, chat, key, text) {
+  if (key) return sock.sendMessage(chat, { text, edit: key });
+}
+
+function menu(title, items, instruction) {
+  return [
+    title,
+    "",
+    ...items.map((item, index) => (index + 1) + ". " + item.title),
+    "",
+    instruction,
+    "Selection expires in 20 minutes."
+  ].join("\n");
+}
+
+function parseEpisodeSelection(answer, episodes) {
+  const value = answer.trim().toLowerCase();
+  if (/^(?:all|all episodes|all eps)$/i.test(value)) return episodes;
+  if (!/^\d+(?:[\s,+]+\d+)*$/.test(value)) return null;
+  const indexes = [...new Set(value.split(/[\s,+]+/).filter(Boolean).map(Number))];
+  if (!indexes.length || indexes.some(number => number < 1 || number > episodes.length)) return null;
+  return indexes.map(number => episodes[number - 1]);
+}
+
+function extractUrl(input) {
+  const match = input.match(/https?:\/\/[^\s<>\]]+/i);
+  return (match?.[0] || "").replace(/[),.]+$/, "");
+}
+
+export default {
+  name: "hentaigasm",
+  aliases: ["hgasm"],
+  category: "download",
+  description: "Search HentaiGasm, select episodes, and download them to WhatsApp",
+
+  async execute(context) {
+    const { args, reply, sock, chat, senderJid, sender, config, msg } = context;
+    const fallback = keyFor(chat, senderJid, sender);
+    const replyKey = sessionKey(context, fallback);
+    const current = pending.get(replyKey);
+    const input = args.join(" ").trim();
+
+    if (args[0]?.toLowerCase() === "reply") {
+      if (!current || Date.now() - current.createdAt > TTL) {
+        pending.delete(replyKey);
+        return reply("⌛ That HentaiGasm selection expired. Start a new search with .hentaigasm <query>.");
+      }
+      const answer = args.slice(1).join(" ").trim();
+      if (current.stage === "results") {
+        if (!/^\d+$/.test(answer)) return reply("❌ Reply with one search-result number.");
+        const selected = current.results[Number(answer) - 1];
+        if (!selected) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+        if (active.has(fallback)) return reply("⏳ A HentaiGasm request is already running for you.");
+        active.add(fallback);
+        try {
+          const status = await reply("📚 HentaiGasm — loading the episode list…");
+          const result = await runPython(enginePath, ["episodes", selected.url]);
+          const data = parseJson(result.stdout, "HentaiGasm episode inspector");
+          if (!data.episodes?.length) throw new Error("No episodes were found for this series.");
+          await deleteMessage(sock, chat, current.promptKey);
+          const prompt = await reply(menu(
+            "🎬 HentaiGasm — choose episodes",
+            data.episodes,
+            "Reply with one number, multiple numbers separated by commas, or ALL."
+          ));
+          await deleteMessage(sock, chat, status?.key);
+          storeSession(pending, fallback, prompt?.key, {
+            stage: "episodes", episodes: data.episodes, seriesUrl: data.series_url,
+            selectedResult: selected, promptKey: prompt?.key, createdAt: Date.now()
+          });
+        } catch (error) {
+          await reply("❌ Could not load the HentaiGasm episode list.\n" +
+            String(error.message || "Unknown error").slice(0, 700));
+        } finally {
+          active.delete(fallback);
+        }
+        return;
+      }
+
+      if (current.stage === "episodes") {
+        const selectedEpisodes = parseEpisodeSelection(answer, current.episodes);
+        if (!selectedEpisodes) {
+          return reply("❌ Choose episode numbers from 1 to " + current.episodes.length +
+            ", separated by commas, or reply ALL.");
+        }
+        await deleteMessage(sock, chat, current.promptKey);
+        const names = selectedEpisodes.length === current.episodes.length
+          ? "all " + selectedEpisodes.length + " episodes"
+          : selectedEpisodes.map(item => item.title).join(", ");
+        const prompt = await reply(
+          "⬇️ HentaiGasm — confirm download\n\n" + names +
+          "\n\nReply YES to download sequentially, or NO to cancel."
+        );
+        storeSession(pending, fallback, prompt?.key, {
+          ...current, stage: "confirm", selectedEpisodes,
+          promptKey: prompt?.key, createdAt: Date.now()
+        });
+        return;
+      }
+
+      if (current.stage === "confirm") {
+        const choice = answer.toLowerCase();
+        if (["no", "n", "cancel"].includes(choice)) {
+          pending.delete(replyKey);
+          return editStatus(sock, chat, current.promptKey, "✖️ HentaiGasm download cancelled.");
+        }
+        if (!["yes", "y"].includes(choice)) return reply("Reply YES to start or NO to cancel.");
+        pending.delete(replyKey);
+        return this.downloadAll({
+          episodes: current.selectedEpisodes, promptKey: current.promptKey,
+          reply, sock, chat, msg, config, key: fallback
+        });
+      }
+      return reply("❌ That HentaiGasm selection is no longer valid. Start a new search.");
+    }
+
+    if (!input) return reply("ℹ️ Usage: .hentaigasm <search query>");
+    if (active.has(fallback)) return reply("⏳ A HentaiGasm search or download is already running for you.");
+
+    const url = extractUrl(input);
+    if (url) return reply("ℹ️ Search with .hentaigasm <query>, then reply to a result number.");
+
+    active.add(fallback);
+    const workDir = await mkdtemp(path.join(config.tempDir, "hentaigasm-search-"));
+    try {
+      const status = await reply("🔎 Searching HentaiGasm for: " + input);
+      const screenshotPath = path.join(workDir, "hentaigasm-results.png");
+      const result = await runPython(enginePath, ["search", input, "--screenshot", screenshotPath]);
+      const data = parseJson(result.stdout, "HentaiGasm search");
+      if (!data.results?.length) {
+        await editStatus(sock, chat, status?.key, "❌ No HentaiGasm results found.");
+        return;
+      }
+      const screenshot = await readFile(data.screenshot || screenshotPath);
+      await sock.sendMessage(chat, {
+        image: screenshot,
+        caption: "🔎 HentaiGasm — search results screenshot"
+      });
+      const results = data.results.slice(0, 100);
+      const prompt = await reply(menu(
+        "🔎 HentaiGasm — search results (" + data.count + " found across " + data.pages + " page(s))",
+        results,
+        "Reply with the number of the video you want."
+      ));
+      await deleteMessage(sock, chat, status?.key);
+      storeSession(pending, fallback, prompt?.key, {
+        stage: "results", query: input, results, promptKey: prompt?.key, createdAt: Date.now()
+      });
+    } catch (error) {
+      await editStatus(sock, chat, status?.key,
+        "❌ HentaiGasm search failed.\n" + String(error.message || "Unknown error").slice(0, 700));
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+      active.delete(fallback);
+    }
+  },
+
+  async downloadAll({ episodes, promptKey, reply, sock, chat, msg, config, key }) {
+    if (active.has(key)) return reply("⏳ A HentaiGasm download is already running for you.");
+    active.add(key);
+    const workDir = await mkdtemp(path.join(config.tempDir, "hentaigasm-download-"));
+    let completed = 0;
+    let currentPercent = -1;
+    let lastEditAt = 0;
+    try {
+      for (const episode of episodes) {
+        await editStatus(sock, chat, promptKey,
+          "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
+          (completed + 1) + "/" + episodes.length);
+        const mediaResult = await runPython(enginePath, ["media", episode.url]);
+        const media = parseJson(mediaResult.stdout, "HentaiGasm media resolver");
+        const downloadResult = await runPython(downloaderPath, [
+          media.download_url, "--output", workDir, "--connections", "32", "--referer", episode.url
+        ], async progress => {
+          const now = Date.now();
+          if (progress.percent < currentPercent + 3 && now - lastEditAt < 3500) return;
+          currentPercent = progress.percent;
+          lastEditAt = now;
+          await editStatus(sock, chat, promptKey,
+            "📥 HentaiGasm — downloading " + episode.title + "…\n" +
+            "Episode " + (completed + 1) + "/" + episodes.length + " · " +
+            progress.percent.toFixed(1) + "%");
+        });
+        const resultLine = downloadResult.stdout.split(/\r?\n/).find(line => line.startsWith("RESULT:"));
+        if (!resultLine) throw new Error(episode.title + ": downloader did not return a file result.");
+        const downloaded = JSON.parse(resultLine.slice("RESULT:".length));
+        const filePath = path.resolve(downloaded.path);
+        if (!filePath.startsWith(path.resolve(workDir) + path.sep)) {
+          throw new Error(episode.title + ": downloader returned a path outside its temporary folder.");
+        }
+        const info = await stat(filePath);
+        if (!info.size || info.size > MAX_VIDEO_BYTES) {
+          throw new Error(episode.title + ": video is empty or exceeds the 1.8 GB WhatsApp upload limit.");
+        }
+        if (!/\.mp4$/i.test(filePath) && !String(downloaded.mimetype || "").toLowerCase().startsWith("video/")) {
+          throw new Error(episode.title + ": the DOWNLOAD button did not return an MP4 video.");
+        }
+
+        await editStatus(sock, chat, promptKey,
+          "📤 HentaiGasm — uploading " + episode.title + "…\nEpisode " +
+          (completed + 1) + "/" + episodes.length);
+        const sent = await sock.sendMessage(chat, {
+          document: { url: filePath },
+          mimetype: "video/mp4",
+          fileName: path.basename(filePath),
+          caption: "✅ HentaiGasm · " + episode.title
+        }, { quoted: msg });
+        if (!sent?.key?.id) throw new Error(episode.title + ": WhatsApp did not confirm the upload.");
+        completed += 1;
+        currentPercent = -1;
+      }
+      await editStatus(sock, chat, promptKey,
+        "✅ HentaiGasm download complete!\nEpisodes sent: " + completed + "/" + episodes.length);
+    } catch (error) {
+      await editStatus(sock, chat, promptKey,
+        "❌ HentaiGasm stopped after " + completed + "/" + episodes.length + " episode(s).\n" +
+        String(error.message || "Unknown error").slice(0, 750));
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+      active.delete(key);
+    }
+  }
+};
