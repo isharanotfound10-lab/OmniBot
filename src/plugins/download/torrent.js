@@ -64,6 +64,10 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
     if (selectedIndex !== null) args.push("--select-file=" + (selectedIndex + 1));
     args.push(source);
 
+    let output = "";
+    let buffer = "";
+    let diagnosticTimer;
+    let lastDiagnostic = "";
     const child = spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] });
     const logPath = path.join(outputDir, "aria2.log");
     const readDiagnostics = async () => {
@@ -81,10 +85,6 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
       } catch {}
     };
     diagnosticTimer = setInterval(() => { void readDiagnostics(); }, 15000);
-    let output = "";
-    let buffer = "";
-    let diagnosticTimer;
-    let lastDiagnostic = "";
     child.stdout.on("data", chunk => {
       const value = chunk.toString();
       output += value;
@@ -217,6 +217,10 @@ export default {
         lastPercent = percent;
         await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
       }, async peers => {
+        if (peers.diagnostic) {
+          await updateStatus("🛰️ Torrent network diagnostics:\\n" + peers.diagnostic.slice(-850));
+          return;
+        }
         await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
       });
 
