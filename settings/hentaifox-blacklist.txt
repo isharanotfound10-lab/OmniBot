@@ -1,0 +1,2 @@
+# Add one term per line. Matching is case-insensitive against gallery titles and tags.
+# These user-editable terms add restrictions; they cannot override the built-in safety exclusions.
