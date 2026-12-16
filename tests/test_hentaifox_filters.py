@@ -2,6 +2,7 @@ import unittest
 from scripts.hentaifox_common import is_blocked, validate_gallery_url
 
 class HentaiFoxFilterTests(unittest.TestCase):
+    """Regression coverage for fail-closed gallery filtering."""
     def test_builtin_age_coded_terms_are_blocked(self):
         self.assertTrue(is_blocked("An ordinary title", "loli tag"))
         self.assertTrue(is_blocked("schoolgirl fantasy"))
