@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/hentaifox_search.py", import.meta.url));
 const pending = new Map(), active = new Set(), TTL = 20 * 60 * 1000;
-function runSearch(query, page) {
+function runSearch(query, page, screenshotPath) {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", [scriptPath, query, "--page", String(page)], { stdio:["ignore","pipe","pipe"] });
+    const child = spawn("python3", [scriptPath, query, "--page", String(page), "--screenshot", screenshotPath], { stdio:["ignore","pipe","pipe"] });
     let stdout="", stderr=""; child.stdout.on("data", x => stdout += x.toString()); child.stderr.on("data", x => stderr += x.toString());
     child.on("error", reject); child.on("close", code => { if (code !== 0) return reject(new Error((stderr || "HentaiFox search failed").trim())); try { resolve(JSON.parse(stdout)); } catch { reject(new Error("HentaiFox search returned invalid JSON.")); } });
   });
@@ -21,7 +21,7 @@ function listing(results, page) {
 }
 export default {
   name: "hentaifox", aliases: ["hfox"], category: "download",
-  description: "Search HentaiFox and download a selected gallery",
+  description: "Search HentaiFox, view the result-grid screenshot, and download a selected gallery",
   async execute(context) {
     const { args, reply, sock, chat, senderJid, sender, plugins, config } = context;
     const fallback = keyFor(chat, senderJid, sender), key = sessionKey(context, fallback), current = pending.get(key);
@@ -48,11 +48,12 @@ export default {
     active.add(fallback); const workDir = await mkdtemp(path.join(config.tempDir, "hentaifox-search-"));
     try {
       const status = await reply("🔎 Searching HentaiFox for: " + input);
-      const data = await runSearch(input, 1);
+      const screenshotPath = path.join(workDir, "hentaifox-results.png"), data = await runSearch(input, 1, screenshotPath);
       if (!data.results?.length) { const msg = "❌ No matching galleries found after filtering." + (data.diagnostic?.message ? "\n" + data.diagnostic.message : ""); if (status?.key) await sock.sendMessage(chat, { text:msg, edit:status.key }); else await reply(msg); return; }
-      const image = await sock.sendMessage(chat, { text:listing(data.results, 1) });
+      const screenshot = await readFile(data.screenshot || screenshotPath);
+      const image = await sock.sendMessage(chat, { image:screenshot, caption:listing(data.results, 1) });
       await deleteMessage(sock, chat, status?.key);
-      storeSession(pending, fallback, image?.key, { query:input, page:1, results:data.results, promptKey:image?.key, createdAt:Date.now() });
+      storeSession(pending, fallback, image?.key, { query:input, page:1, results:data.results, screenshot, promptKey:image?.key, createdAt:Date.now() });
     } catch (error) { await reply("❌ HentaiFox search failed.\n" + String(error.message || "Unknown error").slice(0, 700)); }
     finally { await rm(workDir, { recursive:true, force:true }); active.delete(fallback); }
   }
