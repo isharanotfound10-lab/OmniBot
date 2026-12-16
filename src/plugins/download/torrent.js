@@ -91,15 +91,18 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       "--file-allocation=none",
       "--seed-time=0",
       "--seed-ratio=0.0",
-      // Let aria2 use a larger peer pool; actual throughput still depends on peers' upload capacity.
-      "--bt-max-peers=128",
+      // Keep a large peer pool available; the swarm and runner still determine actual throughput.
+      "--bt-max-peers=256",
+      // Do not disconnect otherwise-useful peers solely for falling below aria2's peer-speed threshold.
+      "--bt-request-peer-speed-limit=0",
       "--enable-dht=true",
+      "--enable-dht6=true",
       "--enable-peer-exchange=true",
       "--bt-enable-lpd=true",
       "--bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://tracker.openbittorrent.com:80/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://exodus.desync.com:6969/announce,udp://tracker.moeking.me:6969/announce,udp://tracker.dler.org:6969/announce,udp://opentracker.i2p.rocks:6969/announce,https://tracker.tamersunion.org:443/announce",
       "--bt-tracker-connect-timeout=5",
       "--bt-tracker-timeout=10",
-      "--disk-cache=64M",
+      "--disk-cache=256M",
       "--max-tries=10",
       "--retry-wait=2",
       "--connect-timeout=10",
