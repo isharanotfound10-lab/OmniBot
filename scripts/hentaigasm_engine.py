@@ -112,7 +112,9 @@ def search(query: str, screenshot_path: str) -> dict:
             def fetch_html(url: str) -> str:
                 nonlocal screenshot_saved
                 response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                dismiss_age_gate(page)
+                if dismiss_age_gate(page):
+                    response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                    dismiss_age_gate(page)
                 if response and response.status >= 400:
                     if response.status == 404:
                         return ""
@@ -123,7 +125,7 @@ def search(query: str, screenshot_path: str) -> dict:
                     )
                 except Exception:
                     raise RuntimeError(
-                        "The HentaiGasm search results container was not found."
+                        "The HentaiGasm search results container was not found after checking the 18+ confirmation. The age-gate wording may differ or the site layout may have changed."
                     )
                 if not screenshot_saved:
                     page.locator(GRID_SELECTORS["container"]).first.screenshot(
