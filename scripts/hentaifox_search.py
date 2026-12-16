@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Search HentaiFox and return filtered gallery results."""
 import argparse, json, sys
+from hentaifox_common import load_user_blocklist, is_blocked
 from playwright.sync_api import sync_playwright
 BASE = "https://hentaifox.com/"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -11,6 +12,7 @@ def main():
     parser.add_argument("--page", type=int, default=1)
     args = parser.parse_args()
     query = args.query.strip()
+    blocked = load_user_blocklist()
     if not query or args.page < 1 or args.page > 50:
         raise ValueError("Enter a search query and a valid page number.")
     with sync_playwright() as p:
