@@ -3,8 +3,6 @@
 import argparse, json, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from hentaifox_common import load_user_blocklist, is_blocked
-
 BASE = "https://hentaifox.com/"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -18,7 +16,6 @@ def main():
     if not query or args.page < 1 or args.page > 50:
         raise ValueError("Enter a search query and a valid page number.")
     shot = Path(args.screenshot).resolve(); shot.parent.mkdir(parents=True, exist_ok=True)
-    blocked = load_user_blocklist()
     with sync_playwright() as p:
         browser = p.chromium.launch()
         try:
