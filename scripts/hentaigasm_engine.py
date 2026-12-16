@@ -79,19 +79,38 @@ def _session() -> requests.Session:
 
 
 def dismiss_age_gate(page) -> bool:
-    # Match the site's explicit 18+ continuation prompt; leave other overlays alone.
-    labels = ("18 years or older - Continue", "I am 18 years or older", "I am over 18", "I'm over 18")
-    for label in labels:
-        try:
-            prompt = page.get_by_text(label, exact=False).first
-            if prompt.is_visible(timeout=700):
-                prompt.click(timeout=5000)
-                page.wait_for_load_state("domcontentloaded", timeout=10000)
-                page.wait_for_timeout(700)
-                return True
-        except Exception:
-            continue
-    return False
+    # Find a visible, enabled button/link whose own label contains an age-18
+    # confirmation, rather than relying on one exact phrase.
+    try:
+        clicked = page.evaluate("""() => {
+          const visible = el => {
+            const style = getComputedStyle(el);
+            const rect = el.getBoundingClientRect();
+            return style.display !== 'none' && style.visibility !== 'hidden' &&
+              Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
+          };
+          const controls = [...document.querySelectorAll(
+            'button, a, input[type="button"], input[type="submit"], [role="button"]'
+          )];
+          const button = controls.find(el => {
+            if (!visible(el) || el.disabled) return false;
+            const label = [
+              el.innerText, el.value, el.getAttribute('aria-label'),
+              el.getAttribute('title')
+            ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim();
+            return /18/.test(label) &&
+              /(yes|agree|accept|confirm|continue|enter|verify|over|older|adult|i am|i'm)/i.test(label);
+          });
+          if (!button) return false;
+          button.click();
+          return true;
+        }""")
+        if clicked:
+            page.wait_for_load_state("domcontentloaded", timeout=10000)
+            page.wait_for_timeout(700)
+        return bool(clicked)
+    except Exception:
+        return False
 
 
 def search(query: str, screenshot_path: str) -> dict:
