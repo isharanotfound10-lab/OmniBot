@@ -243,7 +243,14 @@ export default {
           "HTTPS: " + (d.https_site_links ?? "n/a"),
           "HTTP: " + (d.http_site_links ?? "n/a"),
           "Relative: " + (d.relative_links ?? "n/a"),
-          "Rejected: " + (d.offsite_or_invalid_links ?? "n/a")
+          "Rejected: " + (d.offsite_or_invalid_links ?? "n/a"),
+          "Parser cards: " + (d.parser_cards ?? "n/a"),
+          "Parser clip links: " + (d.parser_clip_links ?? "n/a"),
+          "Selected links: " + (d.parser_links_selected ?? "n/a"),
+          "Allowed URLs: " + (d.parser_allowed_site_urls ?? "n/a"),
+          "Titles extracted: " + (d.parser_titles_found ?? "n/a"),
+          "Duplicates: " + (d.parser_duplicates ?? "n/a"),
+          "Parser results: " + (d.parser_results ?? "n/a")
         ].join(" · ");
         await editStatus(sock, chat, status?.key,
           "❌ HentaiGasm returned no parsed results.\n" +
