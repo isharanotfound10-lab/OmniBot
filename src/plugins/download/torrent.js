@@ -256,16 +256,22 @@ export default {
 
       await runAria2(source, workDir, selectedIndex, async progress => {
         const now = Date.now();
-        if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
-        lastPercent = progress.percent;
+        const percent = Number.isFinite(progress.downloaded) && Number.isFinite(progress.total) && progress.total > 0
+          ? Math.min(100, (progress.downloaded / progress.total) * 100)
+          : progress.percent;
+        if (percent < lastPercent + 5 && now - lastEditAt < 5000) return;
+        lastPercent = percent;
         const downloaded = formatBytes(progress.downloaded);
         const total = formatBytes(progress.total);
         const remaining = progress.downloaded !== null && progress.total !== null
           ? formatBytes(Math.max(0, progress.total - progress.downloaded))
           : "unknown";
+        const percentText = Number.isFinite(percent)
+          ? percent.toFixed(percent < 1 ? 2 : 1) + "%"
+          : "unknown";
         await updateStatus(
           "📥 Torrent downloading…\\n" +
-          downloaded + " / " + total + " (" + progress.percent.toFixed(1) + "%)\\n" +
+          downloaded + " / " + total + " (" + percentText + ")\\n" +
           "Remaining: " + remaining
         );
       });
