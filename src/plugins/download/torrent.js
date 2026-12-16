@@ -76,7 +76,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
         const relevant = log.split(/\r?\n/).filter(line => {
           // Ignore high-frequency DHT scheduler/queue heartbeats; they are
           // internal housekeeping, not evidence of tracker or peer activity.
-          if (/DHTMessageDispatcher|DHTTaskQueue|DHTTaskExecutor|periodicTaskQueue|immediateTaskQueue|0 Task\\(s\\)|0 dht messages/i.test(line)) return false;
+          if (/DHTMessageDispatcher|DHTTaskQueue|DHTTaskExecutor|periodicTaskQueue|immediateTaskQueue|0 dht messages/i.test(line)) return false;
           return /tracker|announce|peer|bootstrap|routing table|lookup|timed out|timeout|error|failed|connection established|connect to/i.test(line);
         });
         const tail = relevant.slice(-8).map(line => line.replace(/^\[[^\]]+\]\s*/, "").slice(-220));
