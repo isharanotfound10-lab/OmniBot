@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
@@ -9,7 +11,8 @@ const downloaderPath = fileURLToPath(new URL("../../../scripts/direct_file_downl
 const pending = new Map();
 const active = new Set();
 const TTL = 20 * 60 * 1000;
-const MAX_VIDEO_BYTES = 1_800_000_000;
+const SPLIT_THRESHOLD = Math.floor(1.8 * 1024 * 1024 * 1024);
+const PART_BYTES = 1024 * 1024 * 1024;
 
 function runPython(script, args, onProgress) {
   return new Promise((resolve, reject) => {
@@ -78,6 +81,28 @@ function parseEpisodeSelection(answer, episodes) {
   const indexes = [...new Set(value.split(/[\s,+]+/).filter(Boolean).map(Number))];
   if (!indexes.length || indexes.some(number => number < 1 || number > episodes.length)) return null;
   return indexes.map(number => episodes[number - 1]);
+}
+
+function partFilename(filename, index) {
+  const extension = path.extname(filename);
+  const stem = extension ? filename.slice(0, -extension.length) : filename;
+  return stem + ".part" + String(index).padStart(2, "0") + extension;
+}
+
+async function splitIntoParts(filePath, workDir, filename, size) {
+  const parts = [];
+  const count = Math.ceil(size / PART_BYTES);
+  for (let index = 0; index < count; index += 1) {
+    const start = index * PART_BYTES;
+    const end = Math.min(size - 1, start + PART_BYTES - 1);
+    const partPath = path.join(workDir, partFilename(filename, index + 1));
+    await pipeline(
+      createReadStream(filePath, { start, end }),
+      createWriteStream(partPath)
+    );
+    parts.push({ path: partPath, filename: path.basename(partPath) });
+  }
+  return parts;
 }
 
 function extractUrl(input) {
@@ -248,6 +273,7 @@ export default {
       for (let episodeIndex = 0; episodeIndex < episodes.length; episodeIndex += 1) {
         const episode = episodes[episodeIndex];
         let downloadedPath = null;
+        let generatedParts = [];
         try {
           await editStatus(sock, chat, promptKey,
             "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
@@ -275,28 +301,41 @@ export default {
           }
           downloadedPath = filePath;
           const info = await stat(filePath);
-          if (!info.size || info.size > MAX_VIDEO_BYTES) {
-            throw new Error("Video is empty or exceeds the 1.8 GB WhatsApp upload limit.");
-          }
+          if (!info.size) throw new Error("The downloaded video is empty.");
           if (!/\.mp4$/i.test(filePath) && !String(downloaded.mimetype || "").toLowerCase().startsWith("video/")) {
             throw new Error("The DOWNLOAD button did not return an MP4 video.");
           }
 
-          await editStatus(sock, chat, promptKey,
-            "📤 HentaiGasm — uploading " + episode.title + "…\nEpisode " +
-            (episodeIndex + 1) + "/" + episodes.length);
-          const sent = await sock.sendMessage(chat, {
-            document: { url: filePath },
-            mimetype: "video/mp4",
-            fileName: path.basename(filePath),
-            caption: "✅ HentaiGasm · " + episode.title
-          }, { quoted: msg });
-          if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
+          if (info.size > SPLIT_THRESHOLD) {
+            generatedParts = await splitIntoParts(filePath, workDir, path.basename(filePath), info.size);
+          } else {
+            generatedParts = [{ path: filePath, filename: path.basename(filePath) }];
+          }
+
+          for (let partIndex = 0; partIndex < generatedParts.length; partIndex += 1) {
+            const part = generatedParts[partIndex];
+            await editStatus(sock, chat, promptKey,
+              "📤 HentaiGasm — uploading " + episode.title + "…" +
+              (generatedParts.length > 1 ? "\nPart " + (partIndex + 1) + "/" + generatedParts.length : "") +
+              "\nEpisode " + (episodeIndex + 1) + "/" + episodes.length);
+            const sent = await sock.sendMessage(chat, {
+              document: { url: part.path },
+              mimetype: "video/mp4",
+              fileName: part.filename,
+              caption: generatedParts.length > 1
+                ? "📦 HentaiGasm · " + episode.title + " · Part " + (partIndex + 1) + "/" + generatedParts.length
+                : "✅ HentaiGasm · " + episode.title
+            }, { quoted: msg });
+            if (!sent?.key?.id) throw new Error("WhatsApp did not confirm upload of part " + (partIndex + 1) + ".");
+            await unlink(part.path).catch(() => {});
+          }
           await unlink(filePath).catch(() => {});
           downloadedPath = null;
+          generatedParts = [];
           completed += 1;
         } catch (error) {
           if (downloadedPath) await unlink(downloadedPath).catch(() => {});
+          for (const part of generatedParts) await unlink(part.path).catch(() => {});
           failures.push({ title: episode.title, message: String(error.message || error).slice(0, 220) });
         }
         currentPercent = -1;
