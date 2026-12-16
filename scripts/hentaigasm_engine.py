@@ -106,29 +106,38 @@ def diagnose_grid(html: str, page_url: str = BASE) -> dict:
     return counts
 
 
-def extract_cards(html: str, page_url: str) -> list[dict]:
+def extract_cards(html: str, page_url: str, diagnostics: dict | None = None) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     container = soup.select_one(
         ".loop-content.switchable-view.grid-small, .loop-content, "
         ".switchable-view.grid-small, .switchable-view"
     )
+    stats = {
+        "parser_container_found": bool(container),
+        "parser_cards": 0,
+        "parser_clip_links": 0,
+        "parser_links_selected": 0,
+        "parser_allowed_site_urls": 0,
+        "parser_titles_found": 0,
+        "parser_duplicates": 0,
+        "parser_results": 0,
+    }
     if not container:
+        if diagnostics is not None:
+            diagnostics.update(stats)
         return []
 
-    # The site has used more than one card wrapper. Prefer known card elements,
-    # then fall back to thumb wrappers when the outer .item class is absent.
     cards = container.select(
         ".item, article, .video, [class*='video-item'], [class*='loop-item']"
     )
     if not cards:
         cards = container.select(".thumb")
+    stats["parser_cards"] = len(cards)
     results, seen = [], set()
     for card in cards:
-        # Prefer the actual video-card link. A card can contain other anchors
-        # (category, tag, or metadata links) before its clip link in DOM order.
-        # The combined selector previously chose the first anchor, which could
-        # discard an otherwise valid result even when its clip link was valid.
         anchor = card.select_one("a.clip-link[href]")
+        if anchor:
+            stats["parser_clip_links"] += 1
         if not anchor:
             anchor = next(
                 (a for a in card.select("a[href]")
@@ -138,20 +147,20 @@ def extract_cards(html: str, page_url: str) -> list[dict]:
             )
         if not anchor:
             continue
+        stats["parser_links_selected"] += 1
         try:
-            # Some cards publish absolute HTTP links even though the site is
-            # served over HTTPS. Upgrade only this site's own host; reject all
-            # other hosts and schemes.
             url = urljoin(page_url or BASE, anchor.get("href", "").strip())
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
             if host not in {"hentaigasm.com", "www.hentaigasm.com"} or parsed.scheme not in {"http", "https"}:
                 continue
+            stats["parser_allowed_site_urls"] += 1
             if parsed.scheme == "http":
                 url = parsed._replace(scheme="https").geturl()
         except (TypeError, ValueError):
             continue
         if url in seen:
+            stats["parser_duplicates"] += 1
             continue
         title_node = card.select_one(
             ".data h2.title a, h2.title a, h2 a, h3 a, "
@@ -166,6 +175,7 @@ def extract_cards(html: str, page_url: str) -> list[dict]:
         )
         if not title:
             continue
+        stats["parser_titles_found"] += 1
         seen.add(url)
         thumbnail = ""
         if image:
@@ -176,6 +186,9 @@ def extract_cards(html: str, page_url: str) -> list[dict]:
             if thumbnail:
                 thumbnail = urljoin(page_url, thumbnail)
         results.append({"title": title, "url": url, "thumbnail": thumbnail})
+    stats["parser_results"] = len(results)
+    if diagnostics is not None:
+        diagnostics.update(stats)
     return results
 
 
@@ -275,10 +288,15 @@ def search(query: str, screenshot_path: str) -> dict:
                     screenshot_saved = True
                 return page.content()
 
+            parser_diagnostics = {}
+
+            def extract_search_cards(html: str, page_url: str) -> list[dict]:
+                return extract_cards(html, page_url, parser_diagnostics)
+
             results, pages = collect_paginated_pages(
                 first_url,
                 fetch_html=fetch_html,
-                extract_items=extract_cards,
+                extract_items=extract_search_cards,
                 extract_next=next_page_url,
                 max_pages=MAX_PAGES,
             )
@@ -293,6 +311,7 @@ def search(query: str, screenshot_path: str) -> dict:
                 # Safe diagnostics: structural counts/classes only. No page
                 # text, titles, thumbnail URLs, or media content are logged.
                 output["diagnostics"] = diagnose_grid(page.content(), page.url)
+                output["diagnostics"].update(parser_diagnostics)
             return output
         finally:
             browser.close()
