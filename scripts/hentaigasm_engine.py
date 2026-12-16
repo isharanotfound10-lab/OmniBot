@@ -11,6 +11,10 @@ from urllib.parse import quote_plus, urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
+from universal_site_engine import (
+    clean_text, collect_paginated_pages, extract_grid_items, find_next_page,
+    make_search_url, validate_site_url,
+)
 
 BASE = "https://hentaigasm.com"
 USER_AGENT = (
@@ -22,72 +26,46 @@ MAX_PAGES = 50
 
 
 def clean(value: str | None) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+    return clean_text(value)
 
 
 def same_site_url(value: str, base: str = BASE) -> str:
-    url = urljoin(base, value)
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in {"hentaigasm.com", "www.hentaigasm.com"}:
-        raise ValueError("The page link is not on the supported HentaiGasm website.")
-    return url
+    return validate_site_url(
+        value, base_url=base, allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"}
+    )
 
 
 def build_search_url(query: str) -> str:
-    query = clean(query)
-    if not query:
-        raise ValueError("Enter a search query.")
-    return BASE + "/s=" + quote_plus(query)
+    return make_search_url(BASE, query, "/s={query}")
+
+
+GRID_SELECTORS = {
+    "container": ".loop-content.switchable-view.grid-small",
+    "card": ".item",
+    "link": ".thumb a.clip-link[href], a.clip-link[href]",
+    "title": ".data h2.title a, h2.title a, h2 a",
+    "image": ".thumb img, img",
+}
+NEXT_SELECTORS = (
+    'a[rel="next"][href]', "a.next[href]", ".pagination a.next[href]",
+    ".wp-pagenavi a.nextpostslink[href]", ".page-numbers.next[href]",
+)
 
 
 def extract_cards(html: str, page_url: str) -> list[dict]:
-    soup = BeautifulSoup(html, "html.parser")
-    container = soup.select_one(".loop-content.switchable-view.grid-small") or soup.select_one(".loop-content")
-    if not container:
-        return []
-    results, seen = [], set()
-    for card in container.select(".item"):
-        anchor = card.select_one(".thumb a.clip-link[href]") or card.select_one("a.clip-link[href]")
-        if not anchor:
-            continue
-        try:
-            url = same_site_url(anchor.get("href", ""), page_url)
-        except ValueError:
-            continue
-        if url in seen:
-            continue
-        seen.add(url)
-        title_link = card.select_one(".data h2.title a, h2.title a, h2 a")
-        image = card.select_one(".thumb img, img")
-        title = clean(
-            (title_link.get("title") if title_link else "")
-            or (title_link.get_text(" ", strip=True) if title_link else "")
-            or anchor.get("title")
-            or (image.get("alt") if image else "")
-        )
-        if not title:
-            continue
-        thumbnail = ""
-        if image:
-            thumbnail = image.get("data-src") or image.get("data-lazy-src") or image.get("src") or ""
-            if thumbnail:
-                thumbnail = urljoin(page_url, thumbnail)
-        results.append({"title": title, "url": url, "thumbnail": thumbnail})
-    return results
+    return extract_grid_items(
+        html, page_url, base_url=BASE,
+        allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"},
+        selectors=GRID_SELECTORS,
+    )
 
 
 def next_page_url(html: str, page_url: str) -> str | None:
-    soup = BeautifulSoup(html, "html.parser")
-    candidates = soup.select(
-        'a[rel="next"][href], a.next[href], .pagination a.next[href], '
-        '.wp-pagenavi a.nextpostslink[href], .page-numbers.next[href]'
+    return find_next_page(
+        html, page_url, base_url=BASE,
+        allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"},
+        selectors=NEXT_SELECTORS,
     )
-    for anchor in candidates:
-        try:
-            return same_site_url(anchor.get("href", ""), page_url)
-        except ValueError:
-            continue
-    return None
 
 
 def _session() -> requests.Session:
@@ -102,44 +80,49 @@ def _session() -> requests.Session:
 
 def search(query: str, screenshot_path: str) -> dict:
     first_url = build_search_url(query)
-    results, seen_pages = [], set()
     screenshot_saved = False
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
         try:
-            page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1100})
-            current = first_url
-            while current and current not in seen_pages and len(seen_pages) < MAX_PAGES:
-                current = same_site_url(current)
-                seen_pages.add(current)
-                response = page.goto(current, wait_until="domcontentloaded", timeout=60000)
+            page = browser.new_page(
+                user_agent=USER_AGENT, viewport={"width": 1440, "height": 1100}
+            )
+
+            def fetch_html(url: str) -> str:
+                nonlocal screenshot_saved
+                response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 if response and response.status >= 400:
-                    if response.status == 404 and results:
-                        break
+                    if response.status == 404:
+                        return ""
                     raise RuntimeError(f"HentaiGasm search returned HTTP {response.status}.")
                 try:
-                    page.locator(".loop-content.switchable-view.grid-small").first.wait_for(
+                    page.locator(GRID_SELECTORS["container"]).first.wait_for(
                         state="visible", timeout=20000
                     )
                 except Exception:
-                    if not results:
-                        raise RuntimeError("The HentaiGasm search results container was not found.")
+                    raise RuntimeError(
+                        "The HentaiGasm search results container was not found."
+                    )
                 if not screenshot_saved:
-                    page.locator(".loop-content.switchable-view.grid-small").first.screenshot(
+                    page.locator(GRID_SELECTORS["container"]).first.screenshot(
                         path=screenshot_path, timeout=30000
                     )
                     screenshot_saved = True
-                page_html = page.content()
-                for item in extract_cards(page_html, current):
-                    if item["url"] not in {entry["url"] for entry in results}:
-                        results.append(item)
-                current = next_page_url(page_html, current)
+                return page.content()
+
+            results, pages = collect_paginated_pages(
+                first_url,
+                fetch_html=fetch_html,
+                extract_items=extract_cards,
+                extract_next=next_page_url,
+                max_pages=MAX_PAGES,
+            )
             return {
                 "query": clean(query),
                 "count": len(results),
-                "pages": len(seen_pages),
+                "pages": pages,
                 "results": results,
                 "screenshot": screenshot_path if screenshot_saved else "",
             }
@@ -161,21 +144,20 @@ def extract_series_url(episode_html: str, episode_url: str) -> str:
 def list_episodes(series_url: str) -> dict:
     series_url = same_site_url(series_url)
     session = _session()
-    results, seen_pages, seen_episodes = [], set(), set()
     try:
-        current = series_url
-        while current and current not in seen_pages and len(seen_pages) < MAX_PAGES:
-            current = same_site_url(current)
-            seen_pages.add(current)
-            response = session.get(current, timeout=TIMEOUT)
+        def fetch_html(url: str) -> str:
+            response = session.get(url, timeout=TIMEOUT)
             response.raise_for_status()
-            page_html = response.text
-            for item in extract_cards(page_html, current):
-                if item["url"] not in seen_episodes:
-                    seen_episodes.add(item["url"])
-                    results.append(item)
-            current = next_page_url(page_html, current)
-        return {"series_url": series_url, "count": len(results), "pages": len(seen_pages), "episodes": results}
+            return response.text
+
+        episodes, pages = collect_paginated_pages(
+            series_url,
+            fetch_html=fetch_html,
+            extract_items=extract_cards,
+            extract_next=next_page_url,
+            max_pages=MAX_PAGES,
+        )
+        return {"series_url": series_url, "count": len(episodes), "pages": pages, "episodes": episodes}
     finally:
         session.close()
 
