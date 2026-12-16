@@ -83,6 +83,15 @@ def main():
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 1100}, user_agent=UA)
             page.goto(BASE, wait_until="domcontentloaded", timeout=60000)
+            # Dismiss HentaiFox's age-confirmation overlay when it is shown.
+            age_text = page.get_by_text("18 years or older - Continue", exact=False).first
+            try:
+                age_text.wait_for(state="visible", timeout=5000)
+                age_text.click(timeout=10000)
+                page.wait_for_timeout(800)
+            except Exception:
+                # Some visits may already have a valid site session and no gate.
+                pass
             fields = page.locator('input[type="search"], input[name*="search" i], input[name="q"], input[name="s"], form input[type="text"]')
             field = None
             for i in range(min(fields.count(), 12)):
