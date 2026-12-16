@@ -78,6 +78,22 @@ def _session() -> requests.Session:
     return session
 
 
+def dismiss_age_gate(page) -> bool:
+    # Match the site's explicit 18+ continuation prompt; leave other overlays alone.
+    labels = ("18 years or older - Continue", "I am 18 years or older", "I am over 18", "I'm over 18")
+    for label in labels:
+        try:
+            prompt = page.get_by_text(label, exact=False).first
+            if prompt.is_visible(timeout=700):
+                prompt.click(timeout=5000)
+                page.wait_for_load_state("domcontentloaded", timeout=10000)
+                page.wait_for_timeout(700)
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def search(query: str, screenshot_path: str) -> dict:
     first_url = build_search_url(query)
     screenshot_saved = False
@@ -89,10 +105,14 @@ def search(query: str, screenshot_path: str) -> dict:
             page = browser.new_page(
                 user_agent=USER_AGENT, viewport={"width": 1440, "height": 1100}
             )
+            # Establish the adult-confirmation session before searching.
+            page.goto(BASE, wait_until="domcontentloaded", timeout=60000)
+            dismiss_age_gate(page)
 
             def fetch_html(url: str) -> str:
                 nonlocal screenshot_saved
                 response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                dismiss_age_gate(page)
                 if response and response.status >= 400:
                     if response.status == 404:
                         return ""
