@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { downloadMediaMessage } from "@whiskeysockets/baileys";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
 const MAX_FILE_BYTES = Math.floor(1.8 * 1024 * 1024 * 1024);
+const PART_FILE_BYTES = Math.floor(1.7 * 1024 * 1024 * 1024);
 
 function normalizeSource(value) {
   const input = String(value || "").trim();
@@ -30,6 +33,30 @@ function walkFiles(directory) {
     }
     return files;
   });
+}
+
+async function splitLargeFile(filePath, outputDir, size) {
+  const partCount = Math.ceil(size / PART_FILE_BYTES);
+  const baseName = path.basename(filePath);
+  const parts = [];
+  for (let index = 0; index < partCount; index++) {
+    const start = index * PART_FILE_BYTES;
+    const end = Math.min(size - 1, start + PART_FILE_BYTES - 1);
+    const partNumber = String(index + 1).padStart(3, "0");
+    const partPath = path.join(outputDir, baseName + ".part" + partNumber);
+    await pipeline(
+      createReadStream(filePath, { start, end }),
+      createWriteStream(partPath, { flags: "wx" })
+    );
+    parts.push({
+      path: partPath,
+      filename: path.basename(partPath),
+      originalFilename: baseName,
+      partNumber: index + 1,
+      partCount
+    });
+  }
+  return parts;
 }
 
 function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
@@ -208,9 +235,11 @@ export default {
         const info = await stat(filePath);
         if (!info.size) continue;
         if (info.size > MAX_FILE_BYTES) {
-          throw new Error(path.basename(filePath) + " exceeds the 1.8 GB per-file WhatsApp upload limit.");
+          const parts = await splitLargeFile(filePath, workDir, info.size);
+          deliverable.push(...parts);
+        } else {
+          deliverable.push({ path: filePath, filename: path.basename(filePath) });
         }
-        deliverable.push({ path: filePath, filename: path.basename(filePath) });
       }
       if (!deliverable.length) throw new Error("The torrent did not produce any non-empty files.");
 
@@ -223,7 +252,9 @@ export default {
           document: { url: file.path },
           mimetype: "application/octet-stream",
           fileName: file.filename,
-          caption: "🧲 " + file.filename
+          caption: file.partNumber
+            ? "🧩 Part " + file.partNumber + "/" + file.partCount + "\nOriginal file: " + file.originalFilename + "\nJoin all parts in order to restore the original file."
+            : "🧲 " + file.filename
         }, { quoted: msg });
         if (!sent?.key?.id) throw new Error("WhatsApp did not confirm upload of " + file.filename + ".");
         await editStatus(sock, chat, statusKey,
