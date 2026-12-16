@@ -26,7 +26,7 @@ def load_user_blocklist(path=None):
 
 def is_blocked(*values, user_terms=None):
     text = " ".join(str(value or "") for value in values).casefold()
-    return any(term in text for term in BUILTIN_BLOCKLIST) or any(term in text for term in (user_terms or []))
+    return any(term in text for term in BUILTIN_BLOCKLIST) or any(str(term).casefold() in text for term in (user_terms or []))
 
 def validate_gallery_url(value):
     parsed = urlparse(value)
