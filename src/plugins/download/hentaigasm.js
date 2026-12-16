@@ -99,9 +99,28 @@ export default {
       }
       const answer = args.slice(1).join(" ").trim();
       if (current.stage === "results") {
-        if (!/^\d+$/.test(answer)) return reply("❌ Reply with one search-result number.");
-        const selected = current.results[Number(answer) - 1];
-        if (!selected) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+        const pageSize = 10;
+        const page = current.page || 1;
+        if (answer.toLowerCase() === "next") {
+          const nextPage = page + 1;
+          if ((nextPage - 1) * pageSize >= current.results.length) {
+            return reply("❌ There are no more HentaiGasm search results.");
+          }
+          await deleteMessage(sock, chat, current.promptKey);
+          const prompt = await reply(menu(
+            "🔎 HentaiGasm — search results (page " + nextPage + "/" + Math.ceil(current.results.length / pageSize) + ")",
+            current.results.slice((nextPage - 1) * pageSize, nextPage * pageSize),
+            "Reply with a result number, or NEXT for more."
+          ));
+          storeSession(pending, fallback, prompt?.key, {
+            ...current, page: nextPage, promptKey: prompt?.key, createdAt: Date.now()
+          });
+          pending.delete(replyKey);
+          return;
+        }
+        if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number, or NEXT for more.");
+        const selected = current.results[(page - 1) * pageSize + Number(answer) - 1];
+        if (!selected) return reply("❌ Choose a result from 1 to " + Math.min(pageSize, current.results.length - (page - 1) * pageSize) + ".");
         if (active.has(fallback)) return reply("⏳ A HentaiGasm request is already running for you.");
         active.add(fallback);
         try {
@@ -116,6 +135,7 @@ export default {
             "Reply with one number, multiple numbers separated by commas, or ALL."
           ));
           await deleteMessage(sock, chat, status?.key);
+          pending.delete(replyKey);
           storeSession(pending, fallback, prompt?.key, {
             stage: "episodes", episodes: data.episodes, seriesUrl: data.series_url,
             selectedResult: selected, promptKey: prompt?.key, createdAt: Date.now()
@@ -136,6 +156,7 @@ export default {
             ", separated by commas, or reply ALL.");
         }
         await deleteMessage(sock, chat, current.promptKey);
+        pending.delete(replyKey);
         const names = selectedEpisodes.length === current.episodes.length
           ? "all " + selectedEpisodes.length + " episodes"
           : selectedEpisodes.map(item => item.title).join(", ");
@@ -189,15 +210,16 @@ export default {
         image: screenshot,
         caption: "🔎 HentaiGasm — search results screenshot"
       });
-      const results = data.results.slice(0, 100);
+      const results = data.results;
+      const pageSize = 10;
       const prompt = await reply(menu(
-        "🔎 HentaiGasm — search results (" + data.count + " found across " + data.pages + " page(s))",
-        results,
-        "Reply with the number of the video you want."
+        "🔎 HentaiGasm — search results (page 1/" + Math.ceil(results.length / pageSize) + "; " + data.count + " found)",
+        results.slice(0, pageSize),
+        "Reply with a result number, or NEXT for more."
       ));
       await deleteMessage(sock, chat, status?.key);
       storeSession(pending, fallback, prompt?.key, {
-        stage: "results", query: input, results, promptKey: prompt?.key, createdAt: Date.now()
+        stage: "results", query: input, results, page: 1, promptKey: prompt?.key, createdAt: Date.now()
       });
     } catch (error) {
       await editStatus(sock, chat, status?.key,
