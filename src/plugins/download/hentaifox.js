@@ -17,7 +17,7 @@ function keyFor(chat, senderJid, sender) { return chat + ":" + (senderJid || sen
 async function deleteMessage(sock, chat, key) { if (key) try { await sock.sendMessage(chat, { delete:key }); } catch {} }
 function listing(results, page) {
   const lines = results.map((item, i) => (i + 1) + ". " + item.title);
-  return "🦊 HentaiFox — filtered results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply with a number to download that gallery.\nSelection expires in 20 minutes.";
+  return "🦊 HentaiFox — search results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply with a number to download that gallery.\nSelection expires in 20 minutes.";
 }
 export default {
   name: "hentaifox", aliases: ["hfox"], category: "download",
@@ -49,7 +49,7 @@ export default {
     try {
       const status = await reply("🔎 Searching HentaiFox for: " + input);
       const screenshotPath = path.join(workDir, "hentaifox-results.png"), data = await runSearch(input, 1, screenshotPath);
-      if (!data.results?.length) { const msg = "❌ No matching galleries found after filtering." + (data.diagnostic?.message ? "\n" + data.diagnostic.message : ""); if (status?.key) await sock.sendMessage(chat, { text:msg, edit:status.key }); else await reply(msg); return; }
+      if (!data.results?.length) { const msg = "❌ No matching HentaiFox galleries found." + (data.diagnostic?.message ? "\n" + data.diagnostic.message : ""); if (status?.key) await sock.sendMessage(chat, { text:msg, edit:status.key }); else await reply(msg); return; }
       const screenshot = await readFile(data.screenshot || screenshotPath);
       const image = await sock.sendMessage(chat, { image:screenshot, caption:listing(data.results, 1) });
       await deleteMessage(sock, chat, status?.key);
