@@ -73,9 +73,12 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
     const readDiagnostics = async () => {
       try {
         const log = await readFile(logPath, "utf8");
-        const relevant = log.split(/\r?\n/).filter(line =>
-          /tracker|announce|DHT|peer|connect|resolve|timed out|timeout|error|failed/i.test(line)
-        );
+        const relevant = log.split(/\r?\n/).filter(line => {
+          // Ignore high-frequency DHT scheduler/queue heartbeats; they are
+          // internal housekeeping, not evidence of tracker or peer activity.
+          if (/DHTMessageDispatcher|DHTTaskQueue|DHTTaskExecutor|periodicTaskQueue|immediateTaskQueue|0 Task\\(s\\)|0 dht messages/i.test(line)) return false;
+          return /tracker|announce|peer|bootstrap|routing table|lookup|timed out|timeout|error|failed|connection established|connect to/i.test(line);
+        });
         const tail = relevant.slice(-8).map(line => line.replace(/^\[[^\]]+\]\s*/, "").slice(-220));
         const summary = tail.join("\n");
         if (summary && summary !== lastDiagnostic) {
@@ -168,6 +171,8 @@ export default {
     let lastPercent = -1;
     let lastEditAt = 0;
     let lastStatusText = "";
+    let latestPeerStatus = "";
+    let latestDiagnostic = "";
     let heartbeat;
     const updateStatus = async text => {
       if (text === lastStatusText) return;
@@ -218,10 +223,16 @@ export default {
         await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
       }, async peers => {
         if (peers.diagnostic) {
-          await updateStatus("🛰️ Torrent network diagnostics:\n" + peers.diagnostic.slice(-850));
-          return;
+          latestDiagnostic = peers.diagnostic.slice(-650);
+        } else {
+          latestPeerStatus = "🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded.";
         }
-        await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
+        // Keep diagnostics and live peer counts together so callbacks cannot
+        // overwrite each other's status in WhatsApp.
+        const statusParts = [];
+        if (latestPeerStatus) statusParts.push(latestPeerStatus);
+        if (latestDiagnostic) statusParts.push("🛰️ Network diagnostics:\n" + latestDiagnostic);
+        await updateStatus(statusParts.join("\n\n") || "🛰️ Waiting for tracker and peer discovery details…");
       });
 
       const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
