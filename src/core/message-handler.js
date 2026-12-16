@@ -55,7 +55,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
       const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
-      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
+      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p|yes|no|y|n|cancel)$/i.test(selection);
       if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
           [/Rule34Video Artist Gallery\s*[—-]\s*(?:choose an artist|choose a quality|choose pages)/i, "r34gdl"],
