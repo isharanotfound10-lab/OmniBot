@@ -236,10 +236,14 @@ export default {
         const d = data.diagnostics || {};
         const details = [
           "Container: " + (d.container_found ? "found" : "missing"),
-          "Cards: " + (d.candidate_card_count ?? "n/a"),
-          "Links: " + (d.anchor_count ?? "n/a"),
-          "Clip links: " + (d.clip_link_count ?? "n/a"),
-          "Title nodes: " + (d.title_heading_count ?? "n/a")
+          "Cards: " + (d.card_count ?? "n/a"),
+          "Clip links: " + (d.cards_with_clip_link ?? "n/a"),
+          "Any links: " + (d.cards_with_any_link ?? "n/a"),
+          "Titles: " + (d.cards_with_title ?? "n/a"),
+          "HTTPS: " + (d.https_site_links ?? "n/a"),
+          "HTTP: " + (d.http_site_links ?? "n/a"),
+          "Relative: " + (d.relative_links ?? "n/a"),
+          "Rejected: " + (d.offsite_or_invalid_links ?? "n/a")
         ].join(" · ");
         await editStatus(sock, chat, status?.key,
           "❌ HentaiGasm returned no parsed results.\n" +
