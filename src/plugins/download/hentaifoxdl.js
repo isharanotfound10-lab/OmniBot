@@ -14,7 +14,7 @@ function extractUrl(input) {
 
 export default {
   name: "hentaifoxdl", aliases: [], category: "download",
-  description: "Download a filtered HentaiFox gallery into a ZIP archive",
+  description: "Download a HentaiFox gallery into a ZIP archive",
   async execute({ args, reply, sock, chat, msg, config }) {
     const url = extractUrl(args.join(" ").trim());
     if (!url) return reply("ℹ️ Usage: .hentaifoxdl https://hentaifox.com/gallery/12345/");
