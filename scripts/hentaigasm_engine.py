@@ -52,12 +52,90 @@ NEXT_SELECTORS = (
 )
 
 
-def extract_cards(html: str, page_url: str) -> list[dict]:
-    return extract_grid_items(
-        html, page_url, base_url=BASE,
-        allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"},
-        selectors=GRID_SELECTORS,
+def diagnose_grid(html: str) -> dict:
+    """Return selector/structure counts only; never include page text or media URLs."""
+    soup = BeautifulSoup(html, "html.parser")
+    containers = soup.select(
+        ".loop-content.switchable-view.grid-small, .loop-content, "
+        ".switchable-view.grid-small, .switchable-view, main"
     )
+    container = containers[0] if containers else soup
+    candidates = container.select(
+        ".item, article, .video, .thumb, [class*='item'], [class*='video']"
+    )
+    anchors = container.select("a[href]")
+    return {
+        "container_found": bool(containers),
+        "container_classes": list(containers[0].get("class", []))[:8] if containers else [],
+        "candidate_card_count": len(candidates),
+        "anchor_count": len(anchors),
+        "clip_link_count": len(container.select("a.clip-link[href]")),
+        "title_heading_count": len(container.select("h2, h3, .title")),
+        "candidate_classes": [
+            list(node.get("class", []))[:8] for node in candidates[:8]
+        ],
+    }
+
+
+def extract_cards(html: str, page_url: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    container = soup.select_one(
+        ".loop-content.switchable-view.grid-small, .loop-content, "
+        ".switchable-view.grid-small, .switchable-view"
+    )
+    if not container:
+        return []
+
+    # The site has used more than one card wrapper. Prefer known card elements,
+    # then fall back to thumb wrappers when the outer .item class is absent.
+    cards = container.select(
+        ".item, article, .video, [class*='video-item'], [class*='loop-item']"
+    )
+    if not cards:
+        cards = container.select(".thumb")
+    results, seen = [], set()
+    for card in cards:
+        anchors = card.select("a.clip-link[href], a[href]")
+        anchor = next(
+            (a for a in anchors if a.get("href") and
+             not a.get("href", "").strip().startswith(("#", "javascript:"))),
+            None,
+        )
+        if not anchor:
+            continue
+        try:
+            url = validate_site_url(
+                anchor.get("href", ""), base_url=page_url or BASE,
+                allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"},
+            )
+        except ValueError:
+            continue
+        if url in seen:
+            continue
+        title_node = card.select_one(
+            ".data h2.title a, h2.title a, h2 a, h3 a, "
+            ".title a, [class*='title'] a"
+        )
+        image = card.select_one("img")
+        title = clean(
+            (title_node.get("title") if title_node else "")
+            or (title_node.get_text(" ", strip=True) if title_node else "")
+            or anchor.get("title")
+            or (image.get("alt") if image else "")
+        )
+        if not title:
+            continue
+        seen.add(url)
+        thumbnail = ""
+        if image:
+            thumbnail = (
+                image.get("data-src") or image.get("data-lazy-src")
+                or image.get("src") or ""
+            )
+            if thumbnail:
+                thumbnail = urljoin(page_url, thumbnail)
+        results.append({"title": title, "url": url, "thumbnail": thumbnail})
+    return results
 
 
 def next_page_url(html: str, page_url: str) -> str | None:
@@ -146,6 +224,9 @@ def search(query: str, screenshot_path: str) -> dict:
                     raise RuntimeError(
                         "The HentaiGasm search results container was not found after checking the 18+ confirmation. The age-gate wording may differ or the site layout may have changed."
                     )
+                # Some result grids hydrate after DOMContentLoaded. Give their
+                # cards a short chance to appear before parsing the final DOM.
+                page.wait_for_timeout(1500)
                 if not screenshot_saved:
                     page.locator(GRID_SELECTORS["container"]).first.screenshot(
                         path=screenshot_path, timeout=30000
@@ -160,13 +241,18 @@ def search(query: str, screenshot_path: str) -> dict:
                 extract_next=next_page_url,
                 max_pages=MAX_PAGES,
             )
-            return {
+            output = {
                 "query": clean(query),
                 "count": len(results),
                 "pages": pages,
                 "results": results,
                 "screenshot": screenshot_path if screenshot_saved else "",
             }
+            if not results:
+                # Safe diagnostics: structural counts/classes only. No page
+                # text, titles, thumbnail URLs, or media content are logged.
+                output["diagnostics"] = diagnose_grid(page.content())
+            return output
         finally:
             browser.close()
 
