@@ -17,7 +17,7 @@ function keyFor(chat, senderJid, sender) { return chat + ":" + (senderJid || sen
 async function deleteMessage(sock, chat, key) { if (key) try { await sock.sendMessage(chat, { delete:key }); } catch {} }
 function listing(results, page) {
   const lines = results.map((item, i) => (i + 1) + ". " + item.title);
-  return "🦊 HentaiFox — search results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply to this image with .hentaifox reply 1 (replace 1 with your choice).\nSelection expires in 20 minutes.";
+  return "🦊 HentaiFox — search results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply to this image with just the number (1, 2, 3, etc.).\nSelection expires in 20 minutes.";
 }
 export default {
   name: "hentaifox", aliases: ["hfox"], category: "download",
@@ -29,7 +29,7 @@ export default {
     if (args[0]?.toLowerCase() === "reply" || /^\d+$/.test(args[0] || "")) {
       if (!current || Date.now() - current.createdAt > TTL) {
         pending.delete(key);
-        return reply("⌛ I couldn't find that selection. Reply directly to the HentaiFox results image with .hentaifox reply 1 (replace 1 with your choice).");
+        return reply("⌛ I couldn't find that selection. Reply directly to the HentaiFox results image with just the number (1, 2, 3, etc.).");
       }
       const answer = (args[0]?.toLowerCase() === "reply" ? args.slice(1) : args).join(" ").trim();
       if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number, e.g. .hentaifox reply 1.");
