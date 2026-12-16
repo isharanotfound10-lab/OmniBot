@@ -59,7 +59,7 @@ async function splitLargeFile(filePath, outputDir, size) {
   return parts;
 }
 
-function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
+function runAria2(source, outputDir, selectedIndex, onProgress) {
   return new Promise((resolve, reject) => {
     const args = [
       "--dir=" + outputDir,
@@ -101,8 +101,6 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
       for (const line of lines) {
         const match = line.match(/\((\d+(?:\.\d+)?)%\)/);
         if (match) onProgress?.(Number(match[1]));
-        const peers = line.match(/CN:(\d+)\s+SD:(\d+)\s+DL:([^\s\]]+)/);
-        if (peers) onPeers?.({ connections: Number(peers[1]), seeds: Number(peers[2]), speed: peers[3] });
       }
     });
     child.stderr.on("data", chunk => {
@@ -220,8 +218,6 @@ export default {
         if (percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         lastPercent = percent;
         await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
-      }, async peers => {
-        await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
       });
 
       const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
