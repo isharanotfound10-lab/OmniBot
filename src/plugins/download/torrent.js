@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { downloadMediaMessage } from "@whiskeysockets/baileys";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
@@ -52,8 +52,6 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
       "--connect-timeout=30",
       "--timeout=60",
       "--summary-interval=5",
-      "--log=" + path.join(outputDir, "aria2.log"),
-      "--log-level=debug",
       "--console-log-level=notice",
       "--show-console-readout=true",
       "--download-result=hide",
@@ -66,28 +64,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
 
     let output = "";
     let buffer = "";
-    let diagnosticTimer;
-    let lastDiagnostic = "";
     const child = spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] });
-    const logPath = path.join(outputDir, "aria2.log");
-    const readDiagnostics = async () => {
-      try {
-        const log = await readFile(logPath, "utf8");
-        const relevant = log.split(/\r?\n/).filter(line => {
-          // Ignore high-frequency DHT scheduler/queue heartbeats; they are
-          // internal housekeeping, not evidence of tracker or peer activity.
-          if (/DHTMessageDispatcher|DHTTaskQueue|DHTTaskExecutor|periodicTaskQueue|immediateTaskQueue|0 dht messages/i.test(line)) return false;
-          return /tracker|announce|peer|bootstrap|routing table|lookup|timed out|timeout|error|failed|connection established|connect to/i.test(line);
-        });
-        const tail = relevant.slice(-8).map(line => line.replace(/^\[[^\]]+\]\s*/, "").slice(-220));
-        const summary = tail.join("\n");
-        if (summary && summary !== lastDiagnostic) {
-          lastDiagnostic = summary;
-          onPeers?.({ diagnostic: summary });
-        }
-      } catch {}
-    };
-    diagnosticTimer = setInterval(() => { void readDiagnostics(); }, 15000);
     child.stdout.on("data", chunk => {
       const value = chunk.toString();
       output += value;
@@ -119,11 +96,8 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
     child.on("close", code => {
       if (code === 0) resolve(output);
       else {
-        const logPath = path.join(outputDir, "aria2.log");
-        readFile(logPath, "utf8").catch(() => "").then(log => {
-          const detail = [output, log].join("\n").trim().split("\n").slice(-12).join("\n");
-          reject(new Error((detail || "aria2 download failed with exit code " + code).slice(-1600)));
-        });
+        const detail = output.trim().split("\n").slice(-12).join("\n");
+        reject(new Error((detail || "aria2 download failed with exit code " + code).slice(-1600)));
       }
     });
   });
@@ -171,8 +145,6 @@ export default {
     let lastPercent = -1;
     let lastEditAt = 0;
     let lastStatusText = "";
-    let latestPeerStatus = "";
-    let latestDiagnostic = "";
     let heartbeat;
     const updateStatus = async text => {
       if (text === lastStatusText) return;
@@ -222,17 +194,7 @@ export default {
         lastPercent = percent;
         await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
       }, async peers => {
-        if (peers.diagnostic) {
-          latestDiagnostic = peers.diagnostic.slice(-650);
-        } else {
-          latestPeerStatus = "🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded.";
-        }
-        // Keep diagnostics and live peer counts together so callbacks cannot
-        // overwrite each other's status in WhatsApp.
-        const statusParts = [];
-        if (latestPeerStatus) statusParts.push(latestPeerStatus);
-        if (latestDiagnostic) statusParts.push("🛰️ Network diagnostics:\n" + latestDiagnostic);
-        await updateStatus(statusParts.join("\n\n") || "🛰️ Waiting for tracker and peer discovery details…");
+        await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
       });
 
       const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
