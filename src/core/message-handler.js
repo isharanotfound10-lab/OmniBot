@@ -63,6 +63,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
           [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
           [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
+          [/HentaiFox\s*[—-]\s*search results/i, "hentaifox"],
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
