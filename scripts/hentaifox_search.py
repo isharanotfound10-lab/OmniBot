@@ -34,27 +34,10 @@ def extract_results(page):
 
 
 def capture_results(page, screenshot_path):
-    # Prefer the actual result-card grid. If the site's markup changes, fall back
-    # to a full-page capture rather than waiting on a hard-coded <main> element.
-    cards = page.locator('a[href*="/gallery/"]')
-    if cards.count():
-        root = cards.first
-        for _ in range(5):
-            parent = root.locator("xpath=..")
-            try:
-                count = parent.locator('a[href*="/gallery/"]').count()
-            except Exception:
-                break
-            if count >= min(2, cards.count()):
-                root = parent
-            else:
-                break
-        try:
-            root.screenshot(path=str(screenshot_path), animations="disabled", timeout=12000)
-            return
-        except Exception:
-            pass
-    page.screenshot(path=str(screenshot_path), full_page=True, animations="disabled", timeout=20000)
+    # Capture only HentaiFox's gallery-results container.
+    results = page.locator(".lc_galleries").first
+    results.wait_for(state="visible", timeout=15000)
+    results.screenshot(path=str(screenshot_path), animations="disabled", timeout=20000)
 
 
 def main():
