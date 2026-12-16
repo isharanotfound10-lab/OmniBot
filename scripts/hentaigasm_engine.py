@@ -124,12 +124,18 @@ def extract_cards(html: str, page_url: str) -> list[dict]:
         cards = container.select(".thumb")
     results, seen = [], set()
     for card in cards:
-        anchors = card.select("a.clip-link[href], a[href]")
-        anchor = next(
-            (a for a in anchors if a.get("href") and
-             not a.get("href", "").strip().startswith(("#", "javascript:"))),
-            None,
-        )
+        # Prefer the actual video-card link. A card can contain other anchors
+        # (category, tag, or metadata links) before its clip link in DOM order.
+        # The combined selector previously chose the first anchor, which could
+        # discard an otherwise valid result even when its clip link was valid.
+        anchor = card.select_one("a.clip-link[href]")
+        if not anchor:
+            anchor = next(
+                (a for a in card.select("a[href]")
+                 if a.get("href") and
+                 not a.get("href", "").strip().lower().startswith(("#", "javascript:", "mailto:"))),
+                None,
+            )
         if not anchor:
             continue
         try:
