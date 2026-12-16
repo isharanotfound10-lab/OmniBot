@@ -22,9 +22,15 @@ function runPython(script, args, onProgress) {
       const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
-        const match = line.match(/Downloaded\s+([\d.]+)\s*\/\s*([\d.]+)\s*MB\s*\(([\d.]+)%\)/i);
-        if (match) Promise.resolve(onProgress?.({
-          downloaded: Number(match[1]), total: Number(match[2]), percent: Number(match[3])
+        const byteProgress = line.match(/^PROGRESS:(\d+):(\d+):(\d+)$/);
+        const textProgress = line.match(/Downloaded\s+([\d.]+)\s*\/\s*([\d.]+)\s*MB\s*\(([\d.]+)%\)/i);
+        if (byteProgress) Promise.resolve(onProgress?.({
+          percent: Number(byteProgress[1]),
+          downloaded: Number(byteProgress[2]),
+          total: Number(byteProgress[3])
+        })).catch(() => {});
+        else if (textProgress) Promise.resolve(onProgress?.({
+          downloaded: Number(textProgress[1]), total: Number(textProgress[2]), percent: Number(textProgress[3])
         })).catch(() => {});
       }
     });
