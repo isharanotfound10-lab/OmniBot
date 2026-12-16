@@ -174,8 +174,9 @@ export default {
 
     active.add(fallback);
     const workDir = await mkdtemp(path.join(config.tempDir, "hentaigasm-search-"));
+    let status;
     try {
-      const status = await reply("🔎 Searching HentaiGasm for: " + input);
+      status = await reply("🔎 Searching HentaiGasm for: " + input);
       const screenshotPath = path.join(workDir, "hentaigasm-results.png");
       const result = await runPython(enginePath, ["search", input, "--screenshot", screenshotPath]);
       const data = parseJson(result.stdout, "HentaiGasm search");
