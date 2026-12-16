@@ -73,11 +73,11 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
     const readDiagnostics = async () => {
       try {
         const log = await readFile(logPath, "utf8");
-        const relevant = log.split(/\\r?\\n/).filter(line =>
+        const relevant = log.split(/\r?\n/).filter(line =>
           /tracker|announce|DHT|peer|connect|resolve|timed out|timeout|error|failed/i.test(line)
         );
-        const tail = relevant.slice(-8).map(line => line.replace(/^\\[[^\\]]+\\]\\s*/, "").slice(-220));
-        const summary = tail.join("\\n");
+        const tail = relevant.slice(-8).map(line => line.replace(/^\[[^\]]+\]\s*/, "").slice(-220));
+        const summary = tail.join("\n");
         if (summary && summary !== lastDiagnostic) {
           lastDiagnostic = summary;
           onPeers?.({ diagnostic: summary });
@@ -218,7 +218,7 @@ export default {
         await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
       }, async peers => {
         if (peers.diagnostic) {
-          await updateStatus("🛰️ Torrent network diagnostics:\\n" + peers.diagnostic.slice(-850));
+          await updateStatus("🛰️ Torrent network diagnostics:\n" + peers.diagnostic.slice(-850));
           return;
         }
         await updateStatus("🔎 Torrent peer status: " + peers.connections + " connections · " + peers.seeds + " seeds · " + peers.speed + " downloaded. Waiting for data…");
