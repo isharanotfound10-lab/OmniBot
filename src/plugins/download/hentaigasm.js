@@ -245,7 +245,8 @@ export default {
     let lastEditAt = 0;
     try {
       const failures = [];
-      for (const episode of episodes) {
+      for (let episodeIndex = 0; episodeIndex < episodes.length; episodeIndex += 1) {
+        const episode = episodes[episodeIndex];
         let downloadedPath = null;
         try {
           await editStatus(sock, chat, promptKey,
@@ -262,7 +263,7 @@ export default {
             lastEditAt = now;
             await editStatus(sock, chat, promptKey,
               "📥 HentaiGasm — downloading " + episode.title + "…\n" +
-              "Episode " + (completed + 1) + "/" + episodes.length + " · " +
+              "Episode " + (episodeIndex + 1) + "/" + episodes.length + " · " +
               progress.percent.toFixed(1) + "%");
           });
           const resultLine = downloadResult.stdout.split(/\r?\n/).find(line => line.startsWith("RESULT:"));
