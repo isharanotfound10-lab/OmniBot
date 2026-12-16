@@ -62,9 +62,6 @@ def main():
               return out;
             }""")
             results = []
-            for item in extracted:
-                if not is_blocked(item.get("title"), item.get("metadata"), user_terms=blocked):
-                    results.append(item)
             # Screenshot the real result-card container, after removing blocked cards and unrelated page chrome.
             if results:
                 allowed = {x["url"] for x in results}
