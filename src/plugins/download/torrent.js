@@ -59,6 +59,30 @@ async function splitLargeFile(filePath, outputDir, size) {
   return parts;
 }
 
+function parseSizeToBytes(value) {
+  const match = String(value || "").match(/^([\d.]+)\s*([KMGT]?i?B)$/i);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unit = match[2].toUpperCase();
+  const powers = { B: 0, KB: 1, KIB: 1, MB: 2, MIB: 2, GB: 3, GIB: 3, TB: 4, TIB: 4 };
+  const power = powers[unit];
+  if (!Number.isFinite(amount) || power === undefined) return null;
+  const base = unit.endsWith("IB") ? 1024 : 1000;
+  return amount * Math.pow(base, power);
+}
+
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value < 0) return "unknown";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index++;
+  }
+  return size.toFixed(index === 0 ? 0 : 2) + " " + units[index];
+}
+
 function runAria2(source, outputDir, selectedIndex, onProgress) {
   return new Promise((resolve, reject) => {
     const args = [
@@ -99,8 +123,14 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
-        const match = line.match(/\((\d+(?:\.\d+)?)%\)/);
-        if (match) onProgress?.(Number(match[1]));
+        const match = line.match(/([^\s]+)\/([^\s(]+)\((\d+(?:\.\d+)?)%\)/);
+        if (match) {
+          onProgress?.({
+            downloaded: parseSizeToBytes(match[1]),
+            total: parseSizeToBytes(match[2]),
+            percent: Number(match[3])
+          });
+        }
       }
     });
     child.stderr.on("data", chunk => {
@@ -110,8 +140,14 @@ function runAria2(source, outputDir, selectedIndex, onProgress) {
       const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
-        const match = line.match(/\((\d+(?:\.\d+)?)%\)/);
-        if (match) onProgress?.(Number(match[1]));
+        const match = line.match(/([^\s]+)\/([^\s(]+)\((\d+(?:\.\d+)?)%\)/);
+        if (match) {
+          onProgress?.({
+            downloaded: parseSizeToBytes(match[1]),
+            total: parseSizeToBytes(match[2]),
+            percent: Number(match[3])
+          });
+        }
       }
     });
     child.on("error", error => {
@@ -213,11 +249,20 @@ export default {
         }
       }, 10000);
 
-      await runAria2(source, workDir, selectedIndex, async percent => {
+      await runAria2(source, workDir, selectedIndex, async progress => {
         const now = Date.now();
-        if (percent < lastPercent + 5 && now - lastEditAt < 5000) return;
-        lastPercent = percent;
-        await updateStatus("📥 Torrent downloading… " + percent.toFixed(1) + "%");
+        if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
+        lastPercent = progress.percent;
+        const downloaded = formatBytes(progress.downloaded);
+        const total = formatBytes(progress.total);
+        const remaining = progress.downloaded !== null && progress.total !== null
+          ? formatBytes(Math.max(0, progress.total - progress.downloaded))
+          : "unknown";
+        await updateStatus(
+          "📥 Torrent downloading…\\n" +
+          downloaded + " / " + total + " (" + progress.percent.toFixed(1) + "%)\\n" +
+          "Remaining: " + remaining
+        );
       });
 
       const files = (await walkFiles(workDir)).filter(file => path.resolve(file) !== path.resolve(source));
