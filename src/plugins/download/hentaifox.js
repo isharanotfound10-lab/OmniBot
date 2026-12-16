@@ -17,7 +17,7 @@ function keyFor(chat, senderJid, sender) { return chat + ":" + (senderJid || sen
 async function deleteMessage(sock, chat, key) { if (key) try { await sock.sendMessage(chat, { delete:key }); } catch {} }
 function listing(results, page) {
   const lines = results.map((item, i) => (i + 1) + ". " + item.title);
-  return "🦊 HentaiFox — search results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply with a number to download that gallery.\nSelection expires in 20 minutes.";
+  return "🦊 HentaiFox — search results (Page " + page + ")\n\n" + lines.join("\n") + "\n\nReply to this image with .hentaifox reply 1 (replace 1 with your choice).\nSelection expires in 20 minutes.";
 }
 export default {
   name: "hentaifox", aliases: ["hfox"], category: "download",
@@ -26,10 +26,13 @@ export default {
     const { args, reply, sock, chat, senderJid, sender, plugins, config } = context;
     const fallback = keyFor(chat, senderJid, sender), key = sessionKey(context, fallback), current = pending.get(key);
     const input = args.join(" ").trim();
-    if (args[0]?.toLowerCase() === "reply") {
-      if (!current || Date.now() - current.createdAt > TTL) { pending.delete(key); return reply("⌛ That HentaiFox selection expired. Search again."); }
-      const answer = args.slice(1).join(" ").trim();
-      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number.");
+    if (args[0]?.toLowerCase() === "reply" || /^\d+$/.test(args[0] || "")) {
+      if (!current || Date.now() - current.createdAt > TTL) {
+        pending.delete(key);
+        return reply("⌛ I couldn't find that selection. Reply directly to the HentaiFox results image with .hentaifox reply 1 (replace 1 with your choice).");
+      }
+      const answer = (args[0]?.toLowerCase() === "reply" ? args.slice(1) : args).join(" ").trim();
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number, e.g. .hentaifox reply 1.");
       const selected = current.results[Number(answer) - 1];
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
