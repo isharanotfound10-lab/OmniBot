@@ -300,7 +300,7 @@ export default {
           "\nFailed: " + failures.map(item => item.title + " (" + item.message + ")").join("; ").slice(0, 900)
         : "✅ HentaiGasm download complete!\nEpisodes sent: " + completed + "/" + episodes.length;
       await editStatus(sock, chat, promptKey, summary);
- catch (error) {
+    } catch (error) {
       await editStatus(sock, chat, promptKey,
         "❌ HentaiGasm stopped after " + completed + "/" + episodes.length + " episode(s).\n" +
         String(error.message || "Unknown error").slice(0, 750));
