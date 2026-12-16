@@ -233,7 +233,18 @@ export default {
       const result = await runPython(enginePath, ["search", input, "--screenshot", screenshotPath]);
       const data = parseJson(result.stdout, "HentaiGasm search");
       if (!data.results?.length) {
-        await editStatus(sock, chat, status?.key, "❌ No HentaiGasm results found.");
+        const d = data.diagnostics || {};
+        const details = [
+          "Container: " + (d.container_found ? "found" : "missing"),
+          "Cards: " + (d.candidate_card_count ?? "n/a"),
+          "Links: " + (d.anchor_count ?? "n/a"),
+          "Clip links: " + (d.clip_link_count ?? "n/a"),
+          "Title nodes: " + (d.title_heading_count ?? "n/a")
+        ].join(" · ");
+        await editStatus(sock, chat, status?.key,
+          "❌ HentaiGasm returned no parsed results.\n" +
+          "🔧 Page structure: " + details + "\n" +
+          "This diagnostic contains structure counts only; no page text or media.");
         return;
       }
       const screenshot = await readFile(data.screenshot || screenshotPath);
