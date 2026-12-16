@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
@@ -246,6 +246,7 @@ export default {
     try {
       const failures = [];
       for (const episode of episodes) {
+        let downloadedPath = null;
         try {
           await editStatus(sock, chat, promptKey,
             "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
@@ -268,6 +269,7 @@ export default {
           if (!resultLine) throw new Error("Downloader did not return a file result.");
           const downloaded = JSON.parse(resultLine.slice("RESULT:".length));
           const filePath = path.resolve(downloaded.path);
+          downloadedPath = filePath;
           if (!filePath.startsWith(path.resolve(workDir) + path.sep)) {
             throw new Error("Downloader returned a path outside its temporary folder.");
           }
@@ -289,8 +291,11 @@ export default {
             caption: "✅ HentaiGasm · " + episode.title
           }, { quoted: msg });
           if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
+          await unlink(filePath).catch(() => {});
+          downloadedPath = null;
           completed += 1;
         } catch (error) {
+          if (downloadedPath) await unlink(downloadedPath).catch(() => {});
           failures.push({ title: episode.title, message: String(error.message || error).slice(0, 220) });
         }
         currentPercent = -1;
