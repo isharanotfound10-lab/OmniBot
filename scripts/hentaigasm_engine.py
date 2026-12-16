@@ -52,29 +52,58 @@ NEXT_SELECTORS = (
 )
 
 
-def diagnose_grid(html: str) -> dict:
-    """Return selector/structure counts only; never include page text or media URLs."""
+def diagnose_grid(html: str, page_url: str = BASE) -> dict:
+    """Return selector and URL-validation counts only; never expose page content."""
     soup = BeautifulSoup(html, "html.parser")
-    containers = soup.select(
+    container = soup.select_one(
         ".loop-content.switchable-view.grid-small, .loop-content, "
         ".switchable-view.grid-small, .switchable-view, main"
-    )
-    container = containers[0] if containers else soup
-    candidates = container.select(
-        ".item, article, .video, .thumb, [class*='item'], [class*='video']"
-    )
-    anchors = container.select("a[href]")
-    return {
-        "container_found": bool(containers),
-        "container_classes": list(containers[0].get("class", []))[:8] if containers else [],
-        "candidate_card_count": len(candidates),
-        "anchor_count": len(anchors),
-        "clip_link_count": len(container.select("a.clip-link[href]")),
-        "title_heading_count": len(container.select("h2, h3, .title")),
-        "candidate_classes": [
-            list(node.get("class", []))[:8] for node in candidates[:8]
-        ],
+    ) or soup
+    cards = container.select(".item, article, .video, [class*='video-item'], [class*='loop-item']")
+    counts = {
+        "container_found": container is not soup,
+        "card_count": len(cards),
+        "cards_with_clip_link": 0,
+        "cards_with_any_link": 0,
+        "cards_with_title": 0,
+        "https_site_links": 0,
+        "http_site_links": 0,
+        "relative_links": 0,
+        "offsite_or_invalid_links": 0,
     }
+    for card in cards:
+        clip = card.select_one("a.clip-link[href]")
+        anchors = card.select("a[href]")
+        if clip:
+            counts["cards_with_clip_link"] += 1
+        if anchors:
+            counts["cards_with_any_link"] += 1
+        title = card.select_one(
+            ".data h2.title a, h2.title a, h2 a, h3 a, "
+            ".title a, [class*='title'] a"
+        )
+        image = card.select_one("img")
+        if ((title and (title.get("title") or title.get_text(" ", strip=True)))
+                or (clip and clip.get("title"))
+                or (image and image.get("alt"))):
+            counts["cards_with_title"] += 1
+        anchor = clip or (anchors[0] if anchors else None)
+        if not anchor:
+            continue
+        raw = (anchor.get("href") or "").strip()
+        parsed_raw = urlparse(raw)
+        if not parsed_raw.scheme and not parsed_raw.netloc:
+            counts["relative_links"] += 1
+        absolute = urljoin(page_url, raw)
+        parsed = urlparse(absolute)
+        host = (parsed.hostname or "").lower()
+        if host in {"hentaigasm.com", "www.hentaigasm.com"} and parsed.scheme == "https":
+            counts["https_site_links"] += 1
+        elif host in {"hentaigasm.com", "www.hentaigasm.com"} and parsed.scheme == "http":
+            counts["http_site_links"] += 1
+        else:
+            counts["offsite_or_invalid_links"] += 1
+    return counts
 
 
 def extract_cards(html: str, page_url: str) -> list[dict]:
@@ -104,11 +133,17 @@ def extract_cards(html: str, page_url: str) -> list[dict]:
         if not anchor:
             continue
         try:
-            url = validate_site_url(
-                anchor.get("href", ""), base_url=page_url or BASE,
-                allowed_hosts={"hentaigasm.com", "www.hentaigasm.com"},
-            )
-        except ValueError:
+            # Some cards publish absolute HTTP links even though the site is
+            # served over HTTPS. Upgrade only this site's own host; reject all
+            # other hosts and schemes.
+            url = urljoin(page_url or BASE, anchor.get("href", "").strip())
+            parsed = urlparse(url)
+            host = (parsed.hostname or "").lower()
+            if host not in {"hentaigasm.com", "www.hentaigasm.com"} or parsed.scheme not in {"http", "https"}:
+                continue
+            if parsed.scheme == "http":
+                url = parsed._replace(scheme="https").geturl()
+        except (TypeError, ValueError):
             continue
         if url in seen:
             continue
@@ -251,7 +286,7 @@ def search(query: str, screenshot_path: str) -> dict:
             if not results:
                 # Safe diagnostics: structural counts/classes only. No page
                 # text, titles, thumbnail URLs, or media content are logged.
-                output["diagnostics"] = diagnose_grid(page.content())
+                output["diagnostics"] = diagnose_grid(page.content(), page.url)
             return output
         finally:
             browser.close()
