@@ -244,55 +244,63 @@ export default {
     let currentPercent = -1;
     let lastEditAt = 0;
     try {
+      const failures = [];
       for (const episode of episodes) {
-        await editStatus(sock, chat, promptKey,
-          "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
-          (completed + 1) + "/" + episodes.length);
-        const mediaResult = await runPython(enginePath, ["media", episode.url]);
-        const media = parseJson(mediaResult.stdout, "HentaiGasm media resolver");
-        const downloadResult = await runPython(downloaderPath, [
-          media.download_url, "--output", workDir, "--connections", "32", "--referer", episode.url
-        ], async progress => {
-          const now = Date.now();
-          if (progress.percent < currentPercent + 3 && now - lastEditAt < 3500) return;
-          currentPercent = progress.percent;
-          lastEditAt = now;
+        try {
           await editStatus(sock, chat, promptKey,
-            "📥 HentaiGasm — downloading " + episode.title + "…\n" +
-            "Episode " + (completed + 1) + "/" + episodes.length + " · " +
-            progress.percent.toFixed(1) + "%");
-        });
-        const resultLine = downloadResult.stdout.split(/\r?\n/).find(line => line.startsWith("RESULT:"));
-        if (!resultLine) throw new Error(episode.title + ": downloader did not return a file result.");
-        const downloaded = JSON.parse(resultLine.slice("RESULT:".length));
-        const filePath = path.resolve(downloaded.path);
-        if (!filePath.startsWith(path.resolve(workDir) + path.sep)) {
-          throw new Error(episode.title + ": downloader returned a path outside its temporary folder.");
-        }
-        const info = await stat(filePath);
-        if (!info.size || info.size > MAX_VIDEO_BYTES) {
-          throw new Error(episode.title + ": video is empty or exceeds the 1.8 GB WhatsApp upload limit.");
-        }
-        if (!/\.mp4$/i.test(filePath) && !String(downloaded.mimetype || "").toLowerCase().startsWith("video/")) {
-          throw new Error(episode.title + ": the DOWNLOAD button did not return an MP4 video.");
-        }
+            "📥 HentaiGasm — preparing " + episode.title + "…\nEpisode " +
+            (completed + 1) + "/" + episodes.length);
+          const mediaResult = await runPython(enginePath, ["media", episode.url]);
+          const media = parseJson(mediaResult.stdout, "HentaiGasm media resolver");
+          const downloadResult = await runPython(downloaderPath, [
+            media.download_url, "--output", workDir, "--connections", "32", "--referer", episode.url
+          ], async progress => {
+            const now = Date.now();
+            if (progress.percent < currentPercent + 3 && now - lastEditAt < 3500) return;
+            currentPercent = progress.percent;
+            lastEditAt = now;
+            await editStatus(sock, chat, promptKey,
+              "📥 HentaiGasm — downloading " + episode.title + "…\n" +
+              "Episode " + (completed + 1) + "/" + episodes.length + " · " +
+              progress.percent.toFixed(1) + "%");
+          });
+          const resultLine = downloadResult.stdout.split(/\r?\n/).find(line => line.startsWith("RESULT:"));
+          if (!resultLine) throw new Error("Downloader did not return a file result.");
+          const downloaded = JSON.parse(resultLine.slice("RESULT:".length));
+          const filePath = path.resolve(downloaded.path);
+          if (!filePath.startsWith(path.resolve(workDir) + path.sep)) {
+            throw new Error("Downloader returned a path outside its temporary folder.");
+          }
+          const info = await stat(filePath);
+          if (!info.size || info.size > MAX_VIDEO_BYTES) {
+            throw new Error("Video is empty or exceeds the 1.8 GB WhatsApp upload limit.");
+          }
+          if (!/\.mp4$/i.test(filePath) && !String(downloaded.mimetype || "").toLowerCase().startsWith("video/")) {
+            throw new Error("The DOWNLOAD button did not return an MP4 video.");
+          }
 
-        await editStatus(sock, chat, promptKey,
-          "📤 HentaiGasm — uploading " + episode.title + "…\nEpisode " +
-          (completed + 1) + "/" + episodes.length);
-        const sent = await sock.sendMessage(chat, {
-          document: { url: filePath },
-          mimetype: "video/mp4",
-          fileName: path.basename(filePath),
-          caption: "✅ HentaiGasm · " + episode.title
-        }, { quoted: msg });
-        if (!sent?.key?.id) throw new Error(episode.title + ": WhatsApp did not confirm the upload.");
-        completed += 1;
+          await editStatus(sock, chat, promptKey,
+            "📤 HentaiGasm — uploading " + episode.title + "…\nEpisode " +
+            (completed + 1) + "/" + episodes.length);
+          const sent = await sock.sendMessage(chat, {
+            document: { url: filePath },
+            mimetype: "video/mp4",
+            fileName: path.basename(filePath),
+            caption: "✅ HentaiGasm · " + episode.title
+          }, { quoted: msg });
+          if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
+          completed += 1;
+        } catch (error) {
+          failures.push({ title: episode.title, message: String(error.message || error).slice(0, 220) });
+        }
         currentPercent = -1;
       }
-      await editStatus(sock, chat, promptKey,
-        "✅ HentaiGasm download complete!\nEpisodes sent: " + completed + "/" + episodes.length);
-    } catch (error) {
+      const summary = failures.length
+        ? "⚠️ HentaiGasm finished with some failures.\nEpisodes sent: " + completed + "/" + episodes.length +
+          "\nFailed: " + failures.map(item => item.title + " (" + item.message + ")").join("; ").slice(0, 900)
+        : "✅ HentaiGasm download complete!\nEpisodes sent: " + completed + "/" + episodes.length;
+      await editStatus(sock, chat, promptKey, summary);
+ catch (error) {
       await editStatus(sock, chat, promptKey,
         "❌ HentaiGasm stopped after " + completed + "/" + episodes.length + " episode(s).\n" +
         String(error.message || "Unknown error").slice(0, 750));
