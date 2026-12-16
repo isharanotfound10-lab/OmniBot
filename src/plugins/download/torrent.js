@@ -53,7 +53,7 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
       "--timeout=60",
       "--summary-interval=5",
       "--log=" + path.join(outputDir, "aria2.log"),
-      "--log-level=notice",
+      "--log-level=debug",
       "--console-log-level=notice",
       "--show-console-readout=true",
       "--download-result=hide",
@@ -65,8 +65,26 @@ function runAria2(source, outputDir, selectedIndex, onProgress, onPeers) {
     args.push(source);
 
     const child = spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const logPath = path.join(outputDir, "aria2.log");
+    const readDiagnostics = async () => {
+      try {
+        const log = await readFile(logPath, "utf8");
+        const relevant = log.split(/\\r?\\n/).filter(line =>
+          /tracker|announce|DHT|peer|connect|resolve|timed out|timeout|error|failed/i.test(line)
+        );
+        const tail = relevant.slice(-8).map(line => line.replace(/^\\[[^\\]]+\\]\\s*/, "").slice(-220));
+        const summary = tail.join("\\n");
+        if (summary && summary !== lastDiagnostic) {
+          lastDiagnostic = summary;
+          onPeers?.({ diagnostic: summary });
+        }
+      } catch {}
+    };
+    diagnosticTimer = setInterval(() => { void readDiagnostics(); }, 15000);
     let output = "";
     let buffer = "";
+    let diagnosticTimer;
+    let lastDiagnostic = "";
     child.stdout.on("data", chunk => {
       const value = chunk.toString();
       output += value;
