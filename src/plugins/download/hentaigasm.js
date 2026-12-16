@@ -269,10 +269,10 @@ export default {
           if (!resultLine) throw new Error("Downloader did not return a file result.");
           const downloaded = JSON.parse(resultLine.slice("RESULT:".length));
           const filePath = path.resolve(downloaded.path);
-          downloadedPath = filePath;
           if (!filePath.startsWith(path.resolve(workDir) + path.sep)) {
             throw new Error("Downloader returned a path outside its temporary folder.");
           }
+          downloadedPath = filePath;
           const info = await stat(filePath);
           if (!info.size || info.size > MAX_VIDEO_BYTES) {
             throw new Error("Video is empty or exceeds the 1.8 GB WhatsApp upload limit.");
