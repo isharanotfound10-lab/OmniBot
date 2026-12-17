@@ -87,13 +87,13 @@ function buildFilterMenu(query, groups, sort) {
 }
 
 function buildResultsMenu(results, page, totalPages) {
-  const heading = "🔎 Rule34Video — page " + page + "/" + totalPages + " (" + results.length + " results)\\n\\n";
+  const heading = "🔎 Rule34Video — page " + page + "/" + totalPages + " (" + results.length + " results)\n\n";
   const lines = results.map((item, index) =>
     (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
   );
-  const footer = "\\n\\nReply with a result number to download it." +
-    (page < totalPages ? '\\nReply "Next page" to load the next website page.' : "");
-  const text = heading + lines.join("\\n") + footer;
+  const footer = "\n\nReply with a result number to download it." +
+    (page < totalPages ? '\nReply "Next page" to load the next website page.' : "");
+  const text = heading + lines.join("\n") + footer;
   if (text.length > 64000) throw new Error("This page has too many results to fit in one WhatsApp message (" + text.length + " characters).");
   return text;
 }
