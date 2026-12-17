@@ -245,8 +245,11 @@ def dismiss_age_gate(page) -> bool:
         return False
 
 
-def search(query: str, screenshot_path: str) -> dict:
+def search(query: str, screenshot_path: str, page_number: int = 1) -> dict:
+    if not 1 <= page_number <= MAX_PAGES:
+        raise ValueError("Invalid HentaiGasm search page.")
     first_url = build_search_url(query)
+    target_url = first_url
     screenshot_saved = False
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -281,7 +284,7 @@ def search(query: str, screenshot_path: str) -> dict:
                 # Some result grids hydrate after DOMContentLoaded. Give their
                 # cards a short chance to appear before parsing the final DOM.
                 page.wait_for_timeout(1500)
-                if not screenshot_saved:
+                if url == target_url and not screenshot_saved:
                     page.locator(GRID_SELECTORS["container"]).first.screenshot(
                         path=screenshot_path, timeout=30000
                     )
@@ -293,15 +296,23 @@ def search(query: str, screenshot_path: str) -> dict:
             def extract_search_cards(html: str, page_url: str) -> list[dict]:
                 return extract_cards(html, page_url, parser_diagnostics)
 
-            results, pages = collect_paginated_pages(
-                first_url,
-                fetch_html=fetch_html,
-                extract_items=extract_search_cards,
-                extract_next=next_page_url,
-                max_pages=MAX_PAGES,
-            )
+            pages = []
+            html = ""
+            for index in range(page_number):
+                html = fetch_html(target_url)
+                if not html:
+                    break
+                pages.append(target_url)
+                if index < page_number - 1:
+                    following = next_page_url(html, target_url)
+                    if not following:
+                        html = ""
+                        break
+                    target_url = following
+            results = extract_search_cards(html, target_url) if html else []
             output = {
                 "query": clean(query),
+                "page": page_number,
                 "count": len(results),
                 "pages": pages,
                 "results": results,
@@ -374,6 +385,7 @@ def main() -> int:
     search_parser = sub.add_parser("search")
     search_parser.add_argument("query")
     search_parser.add_argument("--screenshot", required=True)
+    search_parser.add_argument("--page", type=int, default=1)
     episodes_parser = sub.add_parser("episodes")
     episodes_parser.add_argument("episode_url")
     media_parser = sub.add_parser("media")
@@ -381,7 +393,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.action == "search":
-            result = search(args.query, args.screenshot)
+            result = search(args.query, args.screenshot, args.page)
         elif args.action == "episodes":
             session = _session()
             try:
