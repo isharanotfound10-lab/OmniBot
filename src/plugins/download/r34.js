@@ -162,7 +162,7 @@ async function executeSearch(ctx, state, promptKey, sourceStateKey) {
 async function handleReply(ctx, stateKey, current, answer) {
   const { sock, chat, reply, msg, plugins } = ctx;
   if (current.mode === "quality") {
-    if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
+    if (!/^\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
     const selected = current.options[Number(answer) - 1];
     if (!selected) return reply("❌ Choose a quality from 1 to " + current.options.length + ".");
     const downloader = plugins?.find(plugin => plugin.name === "r34dl");
@@ -192,9 +192,9 @@ async function handleReply(ctx, stateKey, current, answer) {
   try {
     const selectedVideo = current.results[index];
     const options = await downloader.getOptions(selectedVideo.url);
-    const qualityMenu = "🎞️ Rule34Video — choose a quality:\\n\\n" +
-      options.map((item, optionIndex) => (optionIndex + 1) + ". " + item.label + " — " + item.size).join("\\n") +
-      "\\n\\nReply with a quality number. Selection expires in 15 minutes.";
+    const qualityMenu = "🎞️ Rule34Video — choose a quality:\n\n" +
+      options.map((item, optionIndex) => (optionIndex + 1) + ". " + item.label + " — " + item.size).join("\n") +
+    if (!/^\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
     let prompt;
     if (selectedVideo.thumbnail) {
       try {
@@ -206,7 +206,7 @@ async function handleReply(ctx, stateKey, current, answer) {
     storeSession(pending, current.key, prompt?.key, { mode: "quality", url: selectedVideo.url, options, promptKey: prompt?.key, createdAt: Date.now() });
     return prompt;
   } catch (error) {
-    return reply("❌ Could not load Rule34Video quality options.\\n" + String(error.message || error).slice(0, 700));
+    return reply("❌ Could not load Rule34Video quality options.\n" + String(error.message || error).slice(0, 700));
   }
 }
 
