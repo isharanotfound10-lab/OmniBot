@@ -50,7 +50,21 @@ def main():
     if not files:
         raise RuntimeError("gallery-dl completed but returned no image files.")
 
-    archive = root / ("HentaiFox-" + re.sub(r"[^0-9]", "", gallery_id) + ".zip")
+    title = (sys.argv[3] if len(sys.argv) >= 4 else "").strip()
+    if not title:
+        try:
+            response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=(15, 30))
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            node = soup.select_one(".g_title, h1, .gallery-title, title")
+            title = node.get_text(" ", strip=True) if node else ""
+        except Exception:
+            title = ""
+    title = re.sub(r"\\s+", " ", title).strip()
+    title = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "_", title).strip(" ._")
+    if not title:
+        title = "HentaiFox-" + re.sub(r"[^0-9]", "", gallery_id)
+    archive = root / (title[:160] + ".zip")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as output:
         for file in files:
             output.write(file, file.relative_to(target).as_posix())
