@@ -13,7 +13,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 def extract_results(page):
     return page.evaluate("""() => {
-                .replace(/\s+/g, ' ').trim()""")
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim();
       const seen = new Set(), out = [];
       const cards = [...document.querySelectorAll('.lc_galleries .thumb')];
 
