@@ -140,7 +140,8 @@ def main():
 
         emit("STATUS:Opening JAV.GURU page…")
         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(2500)
+        page.set_default_timeout(5000)
+        page.wait_for_selector("ul#section-li > li", timeout=15000)
 
         # Prefer the content title, not the generic browser title or stream filename.
         page_title = ""
@@ -163,6 +164,9 @@ def main():
         output_path = output_dir / safe_filename(page_title or "")
         emit("DEBUG:Output filename: " + output_path.name)
 
+        output_path = output_dir / safe_filename(page_title or "")
+        emit("DEBUG:Output filename: " + output_path.name)
+
         providers = page.locator("ul#section-li > li")
         count = providers.count()
         emit(f"DEBUG:Found {count} stream provider entries.")
@@ -176,20 +180,22 @@ def main():
         emit("STATUS:Selecting the second stream provider…")
         provider_link = providers.nth(1).locator("a.wp-btn-iframe__shortcode").first
         provider_link.click(timeout=15000)
-        page.wait_for_timeout(2500)
-
-        # Provider pages can use nested frames, a popup, or an in-page player.
-        for attempt in range(8):
-            for active_page in list(pages):
-                click_player_controls(active_page)
-            page.wait_for_timeout(1500)
-            if media_candidates:
-                break
-
-        # Give delayed player scripts time to issue their media requests.
-        deadline = time.time() + 10
-        while not media_candidates and time.time() < deadline:
-            page.wait_for_timeout(500)
+        detection_started = time.monotonic()
+        next_player_attempt = 0.0
+        # Wait for the stream request instead of sleeping through fixed delays.
+        # Check player controls periodically because some embeds need an explicit play.
+        detection_deadline = detection_started + 18
+        while not media_candidates and time.monotonic() < detection_deadline:
+            now = time.monotonic()
+            if now >= next_player_attempt:
+                for active_page in list(pages):
+                    click_player_controls(active_page)
+                    if media_candidates:
+                        break
+                next_player_attempt = now + 0.75
+            if not media_candidates:
+                page.wait_for_timeout(250)
+        emit(f"DEBUG:Stream detection took {time.monotonic() - detection_started:.2f}s.")
 
         emit(f"DEBUG:Observed {request_count} browser requests across {len(pages)} page(s).")
         for index, active_page in enumerate(pages, start=1):
@@ -250,7 +256,12 @@ def main():
     emit(f"STATUS:Downloading the detected {selected['kind']} stream…")
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                "-headers", headers]
+    # Let FFmpeg use its HLS segment concurrency and keep HTTP connections alive.
+    # A fixed "32 connections" setting is not exposed by the HLS demuxer.
+    if selected["kind"] == "hls":
+        command += ["-http_persistent", "1", "-http_multiple", "1"]
     command += ["-i", media_url, "-c", "copy", "-movflags", "+faststart", str(output_path)]
+    download_started = time.monotonic()
     result = subprocess.run(command, capture_output=True, text=True, timeout=60 * 60)
     if result.returncode != 0:
         detail = (result.stderr or "ffmpeg failed without an error message").strip()
@@ -258,6 +269,11 @@ def main():
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise RuntimeError("ffmpeg completed without producing a video file.")
 
+    elapsed = max(time.monotonic() - download_started, 0.001)
+    size_bytes = output_path.stat().st_size
+    average_mib_s = size_bytes / (1024 * 1024) / elapsed
+    emit(f"DEBUG:Downloaded {size_bytes / (1024 * 1024):.1f} MiB in {elapsed:.1f}s "
+         f"(average {average_mib_s:.2f} MiB/s).")
     emit("Saved:" + str(output_path))
 
 
