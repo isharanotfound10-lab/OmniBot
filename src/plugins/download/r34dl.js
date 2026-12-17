@@ -66,7 +66,7 @@ export default {
   async getOptions(url) {
     const parsed = new URL(url);
     if (!["rule34video.com", "www.rule34video.com"].includes(parsed.hostname) ||
-        !/^\\/(?:video|videos)\\/\\d+/.test(parsed.pathname)) {
+        !/^\/(?:video|videos)\/\d+/.test(parsed.pathname)) {
       throw new Error("Only Rule34Video video-page links are supported.");
     }
     const { stdout } = await runDownloader([url, "--list"]);
