@@ -54,7 +54,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       // Route selections using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
-      const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
+      const numeric = /^(?:next(?:\s+page)?|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
       const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p|yes|no|y|n|cancel)$/i.test(selection);
       if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
