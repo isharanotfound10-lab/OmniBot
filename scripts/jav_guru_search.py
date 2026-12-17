@@ -49,6 +49,27 @@ def search(query, page_number, screenshot_path):
             if response and response.status >= 400:
                 raise RuntimeError(f"JAV.GURU returned HTTP {response.status}.")
             page.wait_for_timeout(3000)
+            # Trigger lazy-loaded thumbnails before capturing the complete results grid.
+            page.evaluate("""async () => {
+              const root = document.querySelector("main#main") ||
+                           document.querySelector("main.site-main");
+              if (!root) return;
+              const images = [...root.querySelectorAll(".inside-article img")];
+              for (const img of images) {
+                img.loading = "eager";
+                img.scrollIntoView({block: "center", inline: "nearest"});
+                await Promise.race([
+                  new Promise(resolve => {
+                    if (img.complete && img.naturalWidth > 0) return resolve();
+                    img.addEventListener("load", resolve, {once: true});
+                    img.addEventListener("error", resolve, {once: true});
+                  }),
+                  new Promise(resolve => setTimeout(resolve, 3500))
+                ]);
+              }
+              window.scrollTo(0, 0);
+              await new Promise(resolve => setTimeout(resolve, 500));
+            }""")
             html = page.content()
             results = parse_results(html, page.url)
             screenshot = ""
