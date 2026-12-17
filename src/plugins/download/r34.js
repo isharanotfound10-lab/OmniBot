@@ -161,6 +161,16 @@ async function executeSearch(ctx, state, promptKey, sourceStateKey) {
 
 async function handleReply(ctx, stateKey, current, answer) {
   const { sock, chat, reply, msg, plugins } = ctx;
+  if (current.mode === "quality") {
+    if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
+    const selected = current.options[Number(answer) - 1];
+    if (!selected) return reply("❌ Choose a quality from 1 to " + current.options.length + ".");
+    const downloader = plugins?.find(plugin => plugin.name === "r34dl");
+    if (!downloader?.download) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
+    pending.delete(stateKey);
+    return downloader.download({ url: current.url, selected, promptKey: current.promptKey, reply, sock, chat, config: ctx.config });
+  }
+
   if (current.mode === "filters") {
     const selected = parseSelections(answer, current.groups);
     if (!selected) return reply("❌ Please reply with one selection per section, like 2,2,1. Use 0 to skip a section or + for multiple choices.");
@@ -178,8 +188,26 @@ async function handleReply(ctx, stateKey, current, answer) {
   // It expires naturally after TTL, or is replaced when the user loads another page.
   await deleteMessage(sock, chat, msg?.key);
   const downloader = plugins?.find(plugin => plugin.name === "r34dl");
-  if (!downloader) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
-  return downloader.execute({ ...ctx, args: [current.results[index].url], thumbnail: current.results[index].thumbnail, command: "r34dl" });
+  if (!downloader?.getOptions || !downloader?.download) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
+  try {
+    const selectedVideo = current.results[index];
+    const options = await downloader.getOptions(selectedVideo.url);
+    const qualityMenu = "🎞️ Rule34Video — choose a quality:\\n\\n" +
+      options.map((item, optionIndex) => (optionIndex + 1) + ". " + item.label + " — " + item.size).join("\\n") +
+      "\\n\\nReply with a quality number. Selection expires in 15 minutes.";
+    let prompt;
+    if (selectedVideo.thumbnail) {
+      try {
+        const thumbnailUrl = new URL(selectedVideo.thumbnail);
+        if (["http:", "https:"].includes(thumbnailUrl.protocol)) prompt = await sock.sendMessage(chat, { image: { url: selectedVideo.thumbnail }, caption: qualityMenu });
+      } catch {}
+    }
+    if (!prompt) prompt = await reply(qualityMenu);
+    storeSession(pending, current.key, prompt?.key, { mode: "quality", url: selectedVideo.url, options, promptKey: prompt?.key, createdAt: Date.now() });
+    return prompt;
+  } catch (error) {
+    return reply("❌ Could not load Rule34Video quality options.\\n" + String(error.message || error).slice(0, 700));
+  }
 }
 
 export default {
