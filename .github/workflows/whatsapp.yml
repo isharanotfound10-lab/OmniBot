@@ -25,11 +25,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install aria2 torrent client
+      - name: Install aria2 and ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y aria2
+          sudo apt-get install -y aria2 ffmpeg
           aria2c --version
+          ffmpeg -version | head -n 1
+
+      - name: Install parallel HLS downloader
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="v0.6.0-beta"
+          archive="N_m3u8DL-RE_${version}_linux-x64_20260629.tar.gz"
+          url="https://github.com/nilaoda/N_m3u8DL-RE/releases/download/${version}/${archive}"
+          curl -fsSL "$url" -o "/tmp/$archive"
+          echo "2ebcd450594a08c0de0bcd502a80c5d3f89a702a0fa6604199527bb8d6eee4db  /tmp/$archive" | sha256sum --check -
+          mkdir -p /tmp/n-m3u8dl-re
+          tar -xzf "/tmp/$archive" -C /tmp/n-m3u8dl-re
+          binary="$(find /tmp/n-m3u8dl-re -type f -name 'N_m3u8DL-RE' -print -quit)"
+          if [[ -z "$binary" ]]; then
+            echo "::error::N_m3u8DL-RE binary was not found in the verified release archive."
+            exit 1
+          fi
+          sudo install -m 0755 "$binary" /usr/local/bin/N_m3u8DL-RE
+          N_m3u8DL-RE --version
 
       - name: Read and validate bot accounts
         id: config
