@@ -36,7 +36,7 @@ def same_site_url(value: str, base: str = BASE) -> str:
 
 
 def build_search_url(query: str) -> str:
-    return make_search_url(BASE, query, "/s={query}")
+    return make_search_url(BASE, query, "/?s={query}")
 
 
 GRID_SELECTORS = {
