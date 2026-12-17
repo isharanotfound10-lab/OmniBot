@@ -1,14 +1,18 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(new URL("../../../scripts/jav_guru_downloader.py", import.meta.url));
-const MAX_VIDEO_BYTES = 2_000_000_000;
+const SPLIT_THRESHOLD_BYTES = 1_900_000_000;
+const PART_TARGET_BYTES = 1_000_000_000;
 
 function extractUrl(input) {
-  const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
-  const plain = input.match(/https?:\/\/[^\s<>\]]+/i);
+  const markdown = input.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
+  const plain = input.match(/https?:\\/\\/[^\\s<>\\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -21,11 +25,11 @@ function runDownloader(url, outputDir, onStatus) {
       const value = chunk.toString();
       stdout += value;
       buffer += value;
-      const lines = buffer.split(/[\r\n]+/);
+      const lines = buffer.split(/[\\r\\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
         if (line.startsWith("STATUS:")) onStatus?.(line.slice(7));
-        if (line.startsWith("ERROR:")) stderr += line.slice(6) + "\n";
+        if (line.startsWith("ERROR:")) stderr += line.slice(6) + "\\n";
       }
     });
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
@@ -42,6 +46,47 @@ async function editStatus(sock, chat, key, text) {
     try { await sock.sendMessage(chat, { text, edit: key }); }
     catch {}
   }
+}
+
+async function splitVideo(filePath, outputDir, onStatus) {
+  const info = await stat(filePath);
+  if (info.size <= SPLIT_THRESHOLD_BYTES) return [filePath];
+
+  onStatus("Video is larger than 1.9 GB. Splitting into ~1 GB MP4 parts…");
+  const { stdout: durationText } = await execFileAsync("ffprobe", [
+    "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", filePath
+  ]);
+  const duration = Number.parseFloat(durationText.trim());
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error("Could not determine video duration to split the large file safely.");
+  }
+
+  // The segment muxer cuts on keyframes so every part remains a playable MP4
+  // without re-encoding. The resulting sizes can vary slightly around 1 GB.
+  const segmentTime = Math.max(1, duration * PART_TARGET_BYTES / info.size);
+  const pattern = path.join(outputDir, "video-part-%03d.mp4");
+  await execFileAsync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-i", filePath, "-map", "0", "-c", "copy",
+    "-f", "segment", "-segment_time", String(segmentTime),
+    "-reset_timestamps", "1", "-segment_format", "mp4", pattern
+  ], { maxBuffer: 10 * 1024 * 1024 });
+
+  const names = (await readdir(outputDir))
+    .filter(name => /^video-part-\\d{3}\\.mp4$/i.test(name))
+    .sort();
+  if (names.length < 2) {
+    throw new Error("FFmpeg could not create multiple playable parts from this video.");
+  }
+
+  const parts = names.map(name => path.join(outputDir, name));
+  for (const part of parts) {
+    const partInfo = await stat(part);
+    if (!partInfo.size || partInfo.size > SPLIT_THRESHOLD_BYTES) {
+      throw new Error("A split part exceeded WhatsApp's 1.9 GB upload threshold. The video was not sent.");
+    }
+  }
+  return parts;
 }
 
 export default {
@@ -65,26 +110,49 @@ export default {
       const downloaderOutput = await runDownloader(url, workDir, async message => {
         await editStatus(sock, chat, status?.key, "🎬 JAV.GURU — " + message);
       });
-      const savedMatch = /(?:^|\n)Saved:(.+?)(?:\r?\n|$)/.exec(downloaderOutput);
+      const savedMatch = /(?:^|\\n)Saved:(.+?)(?:\\r?\\n|$)/.exec(downloaderOutput);
       const fileName = savedMatch ? path.basename(savedMatch[1].trim()) : "jav-guru-video.mp4";
       const filePath = path.join(workDir, fileName);
       const info = await stat(filePath);
-      if (!info.size || info.size > MAX_VIDEO_BYTES) {
-        throw new Error("The video is empty or exceeds WhatsApp's 2 GB document limit.");
-      }
+      if (!info.size) throw new Error("The downloaded video is empty.");
 
-      await editStatus(sock, chat, status?.key, "📤 JAV.GURU — download complete. Uploading to WhatsApp…");
-      const sent = await sock.sendMessage(chat, {
-        document: { url: filePath },
-        mimetype: "video/mp4",
-        fileName,
-        caption: "✅ JAV.GURU video"
+      const parts = await splitVideo(filePath, workDir, async message => {
+        await editStatus(sock, chat, status?.key, "🎬 JAV.GURU — " + message);
       });
-      if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
-      await editStatus(sock, chat, status?.key, "✅ JAV.GURU video sent successfully.");
+      await editStatus(sock, chat, status?.key,
+        parts.length === 1
+          ? "📤 JAV.GURU — download complete. Uploading to WhatsApp…"
+          : `📤 JAV.GURU — split into ${parts.length} parts. Uploading sequentially…`);
+
+      for (let index = 0; index < parts.length; index++) {
+        const partPath = parts[index];
+        const partName = parts.length === 1
+          ? fileName
+          : `${path.parse(fileName).name}.part${String(index + 1).padStart(2, "0")}.mp4`;
+        const caption = parts.length === 1
+          ? "✅ JAV.GURU video"
+          : `✅ JAV.GURU video — Part ${index + 1}/${parts.length}`;
+        await editStatus(sock, chat, status?.key,
+          parts.length === 1
+            ? "📤 JAV.GURU — uploading video to WhatsApp…"
+            : `📤 JAV.GURU — uploading part ${index + 1}/${parts.length}…`);
+        const sent = await sock.sendMessage(chat, {
+          document: { url: partPath },
+          mimetype: "video/mp4",
+          fileName: partName,
+          caption
+        });
+        if (!sent?.key?.id) {
+          throw new Error(`WhatsApp did not confirm upload of part ${index + 1}/${parts.length}.`);
+        }
+      }
+      await editStatus(sock, chat, status?.key,
+        parts.length === 1
+          ? "✅ JAV.GURU video sent successfully."
+          : `✅ JAV.GURU — all ${parts.length} parts sent successfully.`);
     } catch (error) {
       await editStatus(sock, chat, status?.key,
-        "❌ JAV.GURU download failed.\n" + String(error.message || error).slice(0, 850));
+        "❌ JAV.GURU download failed.\\n" + String(error.message || error).slice(0, 850));
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
