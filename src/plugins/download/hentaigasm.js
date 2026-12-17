@@ -159,7 +159,7 @@ export default {
           }
           return;
         }
-        if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a result number or NEXT PAGE.");
+        if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number or NEXT PAGE.");
         const selected = current.results[Number(answer) - 1];
         if (!selected) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
         if (active.has(fallback)) return reply("⏳ A HentaiGasm request is already running for you.");
