@@ -64,7 +64,6 @@ def main():
             title = ""
     title = " ".join(title.split())
     title = "".join("_" if ch in '<>:"/\\\\|?*' or ord(ch) < 32 else ch for ch in title).strip(" ._")
-    title = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "_", title).strip(" ._")
     if not title:
         title = "HentaiFox-" + re.sub(r"[^0-9]", "", gallery_id)
     archive = root / (title[:160] + ".zip")
