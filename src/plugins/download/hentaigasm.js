@@ -77,9 +77,10 @@ function menu(title, items, instruction) {
 function parseEpisodeSelection(answer, episodes) {
   const value = answer.trim().toLowerCase();
   if (/^(?:all|all episodes|all eps)$/i.test(value)) return episodes;
-  if (!/^\d+(?:[\s,+]+\d+)*$/.test(value)) return null;
-  const indexes = [...new Set(value.split(/[\s,+]+/).filter(Boolean).map(Number))];
-  if (!indexes.length || indexes.some(number => number < 1 || number > episodes.length)) return null;
+  if (!/^\\d+(?:[\\s,+]+\\d+)*$/.test(value)) return null;
+  const indexes = [...new Set(value.split(/[\\s,+]+/).filter(Boolean).map(Number))];
+  if (!indexes.length || indexes.some(number => number < 1 || number > episodes.length + 1)) return null;
+  if (indexes.includes(episodes.length + 1)) return episodes;
   return indexes.map(number => episodes[number - 1]);
 }
 
@@ -170,10 +171,11 @@ export default {
           const data = parseJson(result.stdout, "HentaiGasm episode inspector");
           if (!data.episodes?.length) throw new Error("No episodes were found for this series.");
           await deleteMessage(sock, chat, current.promptKey);
+          const episodeChoices = [...data.episodes, { title: "All Episodes" }];
           const prompt = await reply(menu(
             "🎬 HentaiGasm — choose episodes",
-            data.episodes,
-            "Reply with one number, multiple numbers separated by commas, or ALL."
+            episodeChoices,
+            "Reply with one number, multiple numbers separated by commas"
           ));
           await deleteMessage(sock, chat, status?.key);
           pending.delete(replyKey);
@@ -193,23 +195,14 @@ export default {
       if (current.stage === "episodes") {
         const selectedEpisodes = parseEpisodeSelection(answer, current.episodes);
         if (!selectedEpisodes) {
-          return reply("❌ Choose episode numbers from 1 to " + current.episodes.length +
-            ", separated by commas, or reply ALL.");
+          return reply("❌ Choose episode numbers from 1 to " + (current.episodes.length + 1) +
+            ", separated by commas. The final number selects All Episodes.");
         }
-        await deleteMessage(sock, chat, current.promptKey);
         pending.delete(replyKey);
-        const names = selectedEpisodes.length === current.episodes.length
-          ? "all " + selectedEpisodes.length + " episodes"
-          : selectedEpisodes.map(item => item.title).join(", ");
-        const prompt = await reply(
-          "⬇️ HentaiGasm — confirm download\n\n" + names +
-          "\n\nReply YES to download sequentially, or NO to cancel."
-        );
-        storeSession(pending, fallback, prompt?.key, {
-          ...current, stage: "confirm", selectedEpisodes,
-          promptKey: prompt?.key, createdAt: Date.now()
+        return this.downloadAll({
+          episodes: selectedEpisodes, promptKey: current.promptKey,
+          reply, sock, chat, msg, config, key: fallback
         });
-        return;
       }
 
       if (current.stage === "confirm") {
