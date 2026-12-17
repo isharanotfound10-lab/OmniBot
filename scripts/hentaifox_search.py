@@ -117,6 +117,47 @@ def main():
                 page.wait_for_load_state("domcontentloaded", timeout=30000)
                 page.wait_for_timeout(700)
 
+            # Wait for the actual gallery grid and its cards to finish rendering.
+            grid = page.locator(".lc_galleries").first
+            grid.wait_for(state="visible", timeout=30000)
+            page.wait_for_function(
+                "() => document.querySelectorAll('.lc_galleries .thumb').length > 0",
+                timeout=20000,
+            )
+            page.wait_for_timeout(1800)
+            # Force lazy-loaded thumbnails to load by scrolling through the
+            # whole results element, then wait for its images before parsing.
+            page.evaluate("""async () => {
+              const grid = document.querySelector(".lc_galleries");
+              if (!grid) return;
+              const images = [...grid.querySelectorAll("img")];
+              for (const img of images) {
+                img.loading = "eager";
+                img.setAttribute("loading", "eager");
+              }
+              const top = grid.getBoundingClientRect().top + window.scrollY;
+              const bottom = top + grid.scrollHeight;
+              const step = Math.max(450, Math.floor(window.innerHeight * 0.7));
+              for (let y = top; y < bottom; y += step) {
+                window.scrollTo(0, y);
+                await new Promise(resolve => setTimeout(resolve, 250));
+              }
+              window.scrollTo(0, bottom);
+              await new Promise(resolve => setTimeout(resolve, 900));
+              for (const img of images) {
+                img.scrollIntoView({block: "center"});
+                await Promise.race([
+                  new Promise(resolve => {
+                    if (img.complete) return resolve();
+                    img.addEventListener("load", resolve, {once:true});
+                    img.addEventListener("error", resolve, {once:true});
+                  }),
+                  new Promise(resolve => setTimeout(resolve, 1800))
+                ]);
+              }
+              window.scrollTo(0, top);
+              await new Promise(resolve => setTimeout(resolve, 400));
+            }""")
             results = extract_results(page)
             capture_results(page, shot)
             diagnostic = None if results else {
