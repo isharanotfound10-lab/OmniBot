@@ -170,7 +170,8 @@ export default {
           const result = await runPython(enginePath, ["episodes", selected.url]);
           const data = parseJson(result.stdout, "HentaiGasm episode inspector");
           if (!data.episodes?.length) throw new Error("No episodes were found for this series.");
-          await deleteMessage(sock, chat, current.promptKey);
+          // Keep the search-results message and its session so another result
+          // from the same search can be selected after this episode list is used.
           const episodeChoices = [...data.episodes, { title: "All Episodes" }];
           const prompt = await reply(menu(
             "🎬 HentaiGasm — choose episodes",
@@ -178,7 +179,6 @@ export default {
             "Reply with one number, multiple numbers separated by commas"
           ));
           await deleteMessage(sock, chat, status?.key);
-          pending.delete(replyKey);
           storeSession(pending, fallback, prompt?.key, {
             stage: "episodes", episodes: data.episodes, seriesUrl: data.series_url,
             selectedResult: selected, promptKey: prompt?.key, createdAt: Date.now()
