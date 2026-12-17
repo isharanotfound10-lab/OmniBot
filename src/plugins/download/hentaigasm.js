@@ -153,7 +153,7 @@ export default {
             selectedResult: selected, promptKey: prompt?.key, createdAt: Date.now()
           });
         } catch (error) {
-          await reply("❌ Could not load the HentaiGasm episode list.\\n" +
+          await reply("❌ Could not load the HentaiGasm episode list.\n" +
             String(error.message || "Unknown error").slice(0, 700));
         } finally {
           active.delete(fallback);
