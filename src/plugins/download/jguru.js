@@ -65,7 +65,7 @@ export default {
       const downloaderOutput = await runDownloader(url, workDir, async message => {
         await editStatus(sock, chat, status?.key, "🎬 JAV.GURU — " + message);
       });
-      const savedMatch = /(?:^|\\n)Saved:(.+?)(?:\\r?\\n|$)/.exec(downloaderOutput);
+      const savedMatch = /(?:^|\n)Saved:(.+?)(?:\r?\n|$)/.exec(downloaderOutput);
       const fileName = savedMatch ? path.basename(savedMatch[1].trim()) : "jav-guru-video.mp4";
       const filePath = path.join(workDir, fileName);
       const info = await stat(filePath);
