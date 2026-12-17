@@ -35,6 +35,23 @@ def safe_url(value):
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
 
 
+def safe_filename(title):
+    """Convert the JAV.GURU page title into a portable MP4 filename."""
+    title = re.sub(r"\\s*[-|–—:]\\s*JAV\\.?GURU.*$", "", title, flags=re.I)
+    title = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "", title)
+    title = re.sub(r"\\s+", " ", title).strip(" .-_")
+    if not title or title.lower() in {"jav guru", "jav.guru", "video"}:
+        title = "jav-guru-video"
+    # Windows reserves device names even when they have an extension.
+    if title.split(".")[0].upper() in {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }:
+        title = "_" + title
+    return title[:150].rstrip(" .") + ".mp4"
+
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -125,6 +142,26 @@ def main():
         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(2500)
 
+        # Prefer the content title, not the generic browser title or stream filename.
+        page_title = ""
+        try:
+            page_title = page.evaluate("""() => {
+                const selectors = [
+                    'meta[property="og:title"]',
+                    'meta[name="twitter:title"]'
+                ];
+                for (const selector of selectors) {
+                    const value = document.querySelector(selector)?.content?.trim();
+                    if (value) return value;
+                }
+                const heading = document.querySelector("h1")?.innerText?.trim();
+                if (heading) return heading;
+                return document.title || "";
+            }""")
+        except Exception:
+            pass
+        output_path = output_dir / safe_filename(page_title or "")
+        emit("DEBUG:Output filename: " + output_path.name)
 
         providers = page.locator("ul#section-li > li")
         count = providers.count()
