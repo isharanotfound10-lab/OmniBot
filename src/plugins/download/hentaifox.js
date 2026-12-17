@@ -58,7 +58,7 @@ export default {
       const downloader = plugins?.find(plugin => plugin.name === "hentaifoxdl");
       if (!downloader) return reply("❌ HentaiFox downloader plugin is not loaded.");
       pending.delete(key);
-      return downloader.execute({ ...context, args:[selected.url], command:"hentaifoxdl" });
+      return downloader.execute({ ...context, args:[selected.url], galleryTitle:selected.title, command:"hentaifoxdl" });
     }
     if (!input) return reply("ℹ️ Usage: .hentaifox <search words> or reply to a result with its number.");
     if (/https?:\/\//i.test(input)) {
