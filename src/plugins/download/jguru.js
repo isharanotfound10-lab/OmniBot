@@ -11,8 +11,8 @@ const SPLIT_THRESHOLD_BYTES = 1_900_000_000;
 const PART_TARGET_BYTES = 1_000_000_000;
 
 function extractUrl(input) {
-  const markdown = input.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = input.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = input.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -25,11 +25,11 @@ function runDownloader(url, outputDir, onStatus) {
       const value = chunk.toString();
       stdout += value;
       buffer += value;
-      const lines = buffer.split(/[\\r\\n]+/);
+      const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
         if (line.startsWith("STATUS:")) onStatus?.(line.slice(7));
-        if (line.startsWith("ERROR:")) stderr += line.slice(6) + "\\n";
+        if (line.startsWith("ERROR:")) stderr += line.slice(6) + "\n";
       }
     });
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
@@ -73,7 +73,7 @@ async function splitVideo(filePath, outputDir, onStatus) {
   ], { maxBuffer: 10 * 1024 * 1024 });
 
   const names = (await readdir(outputDir))
-    .filter(name => /^video-part-\\d{3}\\.mp4$/i.test(name))
+    .filter(name => /^video-part-\d{3}\.mp4$/i.test(name))
     .sort();
   if (names.length < 2) {
     throw new Error("FFmpeg could not create multiple playable parts from this video.");
@@ -110,7 +110,7 @@ export default {
       const downloaderOutput = await runDownloader(url, workDir, async message => {
         await editStatus(sock, chat, status?.key, "🎬 JAV.GURU — " + message);
       });
-      const savedMatch = /(?:^|\\n)Saved:(.+?)(?:\\r?\\n|$)/.exec(downloaderOutput);
+      const savedMatch = /(?:^|\n)Saved:(.+?)(?:\r?\n|$)/.exec(downloaderOutput);
       const fileName = savedMatch ? path.basename(savedMatch[1].trim()) : "jav-guru-video.mp4";
       const filePath = path.join(workDir, fileName);
       const info = await stat(filePath);
@@ -152,7 +152,7 @@ export default {
           : `✅ JAV.GURU — all ${parts.length} parts sent successfully.`);
     } catch (error) {
       await editStatus(sock, chat, status?.key,
-        "❌ JAV.GURU download failed.\\n" + String(error.message || error).slice(0, 850));
+        "❌ JAV.GURU download failed.\n" + String(error.message || error).slice(0, 850));
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
