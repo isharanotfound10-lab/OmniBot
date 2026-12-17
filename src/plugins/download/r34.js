@@ -192,7 +192,7 @@ async function handleReply(ctx, stateKey, current, answer) {
   try {
     const selectedVideo = current.results[index];
     const options = await downloader.getOptions(selectedVideo.url);
-    const qualityMenu = "🎞️ Rule34Video — choose a quality:\n\n" +
+    const qualityMenu = "🎞️ Rule34Video — search quality:\n\n" +
       options.map((item, optionIndex) => (optionIndex + 1) + ". " + item.label + " — " + item.size).join("\n") +
       "\n\nReply with a quality number. Selection expires in 15 minutes.";
     let prompt;
