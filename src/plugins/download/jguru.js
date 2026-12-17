@@ -129,6 +129,13 @@ function keyFor(context) {
   return context.chat + ":" + (context.senderJid || context.sender);
 }
 
+function storeSearchSession(fallbackKey, prompt, imageMessage, state) {
+  storeSession(pending, fallbackKey, prompt?.key, state);
+  if (imageMessage?.key?.id) {
+    pending.set(fallbackKey + ":" + imageMessage.key.id, state);
+  }
+}
+
 export default {
   name: "jguru",
   aliases: [],
@@ -156,12 +163,16 @@ export default {
           const screenshotPath = path.join(workDir, "jav-guru-results.png");
           const data = await runSearch(current.query, current.page + 1, screenshotPath);
           if (!data.results?.length) return reply("ℹ️ No more JAV.GURU results were found.");
+          let imageMessage = null;
           if (data.screenshot) {
             const screenshot = await readFile(data.screenshot);
-            await sock.sendMessage(chat, { image: screenshot, caption: "🔎 JAV.GURU — results screenshot (page " + data.page + ")" });
+            imageMessage = await sock.sendMessage(chat, {
+              image: screenshot,
+              caption: "🔎 JAV.GURU — search results screenshot (page " + data.page + "). Reply with a number."
+            });
           }
           const prompt = await reply(searchMenu(data.results, data.page, data.total_pages));
-          storeSession(pending, key, prompt?.key, {
+          storeSearchSession(key, prompt, imageMessage, {
             query: current.query, page: data.page, totalPages: data.total_pages,
             results: data.results, promptKey: prompt?.key, createdAt: Date.now()
           });
@@ -195,15 +206,19 @@ export default {
           await editStatus(sock, chat, status?.key, "❌ No matching JAV.GURU videos found.");
           return;
         }
+        let imageMessage = null;
         if (data.screenshot) {
           const screenshot = await readFile(data.screenshot);
-          await sock.sendMessage(chat, { image: screenshot, caption: "🔎 JAV.GURU — results screenshot (page 1)" });
+          imageMessage = await sock.sendMessage(chat, {
+            image: screenshot,
+            caption: "🔎 JAV.GURU — search results screenshot (page 1). Reply with a number."
+          });
         }
         const prompt = await reply(searchMenu(data.results, data.page, data.total_pages));
         if (status?.key) {
           try { await sock.sendMessage(chat, { delete: status.key }); } catch {}
         }
-        storeSession(pending, key, prompt?.key, {
+        storeSearchSession(key, prompt, imageMessage, {
           query: input, page: data.page, totalPages: data.total_pages,
           results: data.results, promptKey: prompt?.key, createdAt: Date.now()
         });
