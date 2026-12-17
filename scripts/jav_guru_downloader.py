@@ -5,6 +5,7 @@ The browser only follows the site's normal visible provider/player flow. It does
 not bypass DRM, authentication, paywalls, or other access controls.
 """
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -259,7 +260,7 @@ def main():
         hls_downloader = shutil.which("N_m3u8DL-RE") or shutil.which("N_m3u8DL-RE.exe")
         if hls_downloader:
             try:
-                thread_count = int(__import__("os").environ.get("JAV_GURU_HLS_THREADS", "16"))
+                thread_count = int(os.environ.get("JAV_GURU_HLS_THREADS", "16"))
             except ValueError:
                 thread_count = 16
             thread_count = max(1, min(thread_count, 32))
@@ -288,7 +289,6 @@ def main():
                         hls_command, capture_output=True, text=True, timeout=60 * 60
                     )
                     if hls_result.returncode == 0:
-                        import os
                         produced = sorted(
                             (Path(temp_dir) / name for name in os.listdir(temp_dir)
                              if name.lower().endswith(".mp4")),
