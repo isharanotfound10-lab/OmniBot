@@ -38,9 +38,9 @@ function keyFor(chat, senderJid, sender) {
 }
 
 function menu(results, page) {
-  const text = "🔎 Hentai2Read — search results (Page " + page + ")\\n\\n" +
-    results.map((item, i) => (i + 1) + ". " + item.title).join("\\n") +
-    "\\n\\nReply with a comic number to download it.\\nReply NEXT PAGE to load the next website page.\\nThis selection expires in 20 minutes.";
+  const text = "🔎 Hentai2Read — search results (Page " + page + ")\n\n" +
+    results.map((item, i) => (i + 1) + ". " + item.title).join("\n") +
+    "\n\nReply with a comic number to download it.\nReply NEXT PAGE to load the next website page.\nThis selection expires in 20 minutes.";
   if (text.length > 64000) throw new Error("This page has too many results to fit in one WhatsApp message (" + text.length + " characters).");
   return text;
 }
