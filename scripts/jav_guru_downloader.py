@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit, urlunsplit
@@ -164,9 +165,6 @@ def main():
         output_path = output_dir / safe_filename(page_title or "")
         emit("DEBUG:Output filename: " + output_path.name)
 
-        output_path = output_dir / safe_filename(page_title or "")
-        emit("DEBUG:Output filename: " + output_path.name)
-
         providers = page.locator("ul#section-li > li")
         count = providers.count()
         emit(f"DEBUG:Found {count} stream provider entries.")
@@ -254,20 +252,75 @@ def main():
     )
 
     emit(f"STATUS:Downloading the detected {selected['kind']} stream…")
-    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-               "-headers", headers]
-    # Let FFmpeg use its HLS segment concurrency and keep HTTP connections alive.
-    # A fixed "32 connections" setting is not exposed by the HLS demuxer.
-    if selected["kind"] == "hls":
-        command += ["-http_persistent", "1", "-http_multiple", "1"]
-    command += ["-i", media_url, "-c", "copy", "-movflags", "+faststart", str(output_path)]
     download_started = time.monotonic()
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60 * 60)
-    if result.returncode != 0:
-        detail = (result.stderr or "ffmpeg failed without an error message").strip()
-        raise RuntimeError("Stream download failed: " + detail[-900:])
+
+    downloaded_by_hls_tool = False
+    if selected["kind"] == "hls":
+        hls_downloader = shutil.which("N_m3u8DL-RE") or shutil.which("N_m3u8DL-RE.exe")
+        if hls_downloader:
+            try:
+                thread_count = int(__import__("os").environ.get("JAV_GURU_HLS_THREADS", "16"))
+            except ValueError:
+                thread_count = 16
+            thread_count = max(1, min(thread_count, 32))
+            emit(f"DEBUG:Using N_m3u8DL-RE with {thread_count} HLS segment workers.")
+            # Keep all segment requests in the same downloader session so its
+            # HTTP client can reuse connections and apply the same scoped headers.
+            with tempfile.TemporaryDirectory(prefix="jav-guru-hls-", dir=str(output_dir)) as temp_dir:
+                hls_command = [
+                    hls_downloader, media_url,
+                    "--save-dir", temp_dir,
+                    "--save-name", output_path.stem,
+                    "--thread-count", str(thread_count),
+                    "--download-retry-count", "5",
+                    "--auto-select",
+                    "--no-log",
+                    "--no-date-info",
+                    "--ui-language", "en-US",
+                    "--ffmpeg-binary-path", ffmpeg,
+                    "-M", "format=mp4",
+                ]
+                for header_line in headers.splitlines():
+                    if ":" in header_line:
+                        hls_command.extend(["-H", header_line.strip()])
+                try:
+                    hls_result = subprocess.run(
+                        hls_command, capture_output=True, text=True, timeout=60 * 60
+                    )
+                    if hls_result.returncode == 0:
+                        import os
+                        produced = sorted(
+                            (Path(temp_dir) / name for name in os.listdir(temp_dir)
+                             if name.lower().endswith(".mp4")),
+                            key=lambda item: item.stat().st_size if item.is_file() else 0,
+                            reverse=True,
+                        )
+                        if produced and produced[0].is_file() and produced[0].stat().st_size > 0:
+                            shutil.move(str(produced[0]), str(output_path))
+                            downloaded_by_hls_tool = True
+                            emit("DEBUG:N_m3u8DL-RE completed the HLS download and MP4 merge.")
+                        else:
+                            emit("WARNING:N_m3u8DL-RE exited successfully but produced no MP4; trying FFmpeg fallback.")
+                    else:
+                        detail = (hls_result.stderr or hls_result.stdout or "no diagnostic output").strip()
+                        emit("WARNING:N_m3u8DL-RE failed; trying FFmpeg fallback: " + detail[-700:])
+                except subprocess.TimeoutExpired:
+                    emit("WARNING:N_m3u8DL-RE exceeded the 60-minute limit; trying FFmpeg fallback.")
+        else:
+            emit("WARNING:N_m3u8DL-RE is not installed; using the existing FFmpeg HLS downloader.")
+
+    if not downloaded_by_hls_tool:
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                   "-headers", headers]
+        if selected["kind"] == "hls":
+            command += ["-http_persistent", "1", "-http_multiple", "1"]
+        command += ["-i", media_url, "-c", "copy", "-movflags", "+faststart", str(output_path)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60 * 60)
+        if result.returncode != 0:
+            detail = (result.stderr or "ffmpeg failed without an error message").strip()
+            raise RuntimeError("Stream download failed: " + detail[-900:])
     if not output_path.is_file() or output_path.stat().st_size == 0:
-        raise RuntimeError("ffmpeg completed without producing a video file.")
+        raise RuntimeError("The downloader completed without producing a video file.")
 
     elapsed = max(time.monotonic() - download_started, 0.001)
     size_bytes = output_path.stat().st_size
