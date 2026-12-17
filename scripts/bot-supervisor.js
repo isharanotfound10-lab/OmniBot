@@ -257,7 +257,7 @@ async function handleCommand(body) {
   }
   if (action === "runbranch") {
     const target = String(body.target || "");
-    if (!target || target.length > 255 || /[\\s~^:?*\\[\\\\]/.test(target) || target.startsWith("-") || target.endsWith("/") || target.includes("..")) {
+    if (!target || target.length > 255) {
       throw new Error("That branch name is invalid. Use .runbranch and select a branch from the list.");
     }
     const branches = await listBranches();
