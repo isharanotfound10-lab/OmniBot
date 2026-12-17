@@ -13,7 +13,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 def extract_results(page):
     return page.evaluate("""() => {
-      const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
+                .replace(/\s+/g, ' ').trim()""")
       const seen = new Set(), out = [];
       const cards = [...document.querySelectorAll('.lc_galleries .thumb')];
 
@@ -77,8 +77,8 @@ def dismiss_age_gate(page):
                 continue
             label = control.evaluate("""el => (el.innerText || el.value ||
                 el.getAttribute('aria-label') || el.getAttribute('title') || '')
-                .replace(/\\s+/g, ' ').trim()""")
-            if re.search(r"I\\s+am\\s+18\\s+years\\s+or\\s+older\\s*[-–—]\\s*Continue", label, re.I):
+                .replace(/\s+/g, ' ').trim()""")
+            if re.search(r"I\s+am\s+18\s+years\s+or\s+older\s*[-–—]\s*Continue", label, re.I):
                 control.click(timeout=10000)
                 try:
                     page.wait_for_load_state("domcontentloaded", timeout=15000)
