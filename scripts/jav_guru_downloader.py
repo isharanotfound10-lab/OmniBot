@@ -37,9 +37,9 @@ def safe_url(value):
 
 def safe_filename(title):
     """Convert the JAV.GURU page title into a portable MP4 filename."""
-    title = re.sub(r"\\s*[-|–—:]\\s*JAV\\.?GURU.*$", "", title, flags=re.I)
-    title = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "", title)
-    title = re.sub(r"\\s+", " ", title).strip(" .-_")
+    title = re.sub(r"\s*[-|–—:]\s*JAV\.?GURU.*$", "", title, flags=re.I)
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title)
+    title = re.sub(r"\s+", " ", title).strip(" .-_")
     if not title or title.lower() in {"jav guru", "jav.guru", "video"}:
         title = "jav-guru-video"
     # Windows reserves device names even when they have an extension.
