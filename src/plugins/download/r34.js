@@ -179,7 +179,7 @@ async function handleReply(ctx, stateKey, current, answer) {
   await deleteMessage(sock, chat, msg?.key);
   const downloader = plugins?.find(plugin => plugin.name === "r34dl");
   if (!downloader) return reply("❌ The existing Rule34Video downloader plugin is not loaded.");
-  return downloader.execute({ ...ctx, args: [current.results[index].url], command: "r34dl" });
+  return downloader.execute({ ...ctx, args: [current.results[index].url], thumbnail: current.results[index].thumbnail, command: "r34dl" });
 }
 
 export default {
