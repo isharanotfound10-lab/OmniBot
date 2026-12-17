@@ -62,10 +62,12 @@ export default {
     const workDir = await mkdtemp(path.join(config.tempDir, "jav-guru-"));
     const status = await reply("🎬 JAV.GURU — opening the video page…");
     try {
-      await runDownloader(url, workDir, async message => {
+      const downloaderOutput = await runDownloader(url, workDir, async message => {
         await editStatus(sock, chat, status?.key, "🎬 JAV.GURU — " + message);
       });
-      const filePath = path.join(workDir, "jav-guru-video.mp4");
+      const savedMatch = /(?:^|\\n)Saved:(.+?)(?:\\r?\\n|$)/.exec(downloaderOutput);
+      const fileName = savedMatch ? path.basename(savedMatch[1].trim()) : "jav-guru-video.mp4";
+      const filePath = path.join(workDir, fileName);
       const info = await stat(filePath);
       if (!info.size || info.size > MAX_VIDEO_BYTES) {
         throw new Error("The video is empty or exceeds WhatsApp's 2 GB document limit.");
@@ -75,7 +77,7 @@ export default {
       const sent = await sock.sendMessage(chat, {
         document: { url: filePath },
         mimetype: "video/mp4",
-        fileName: "jav-guru-video.mp4",
+        fileName,
         caption: "✅ JAV.GURU video"
       });
       if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
