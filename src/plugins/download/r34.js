@@ -86,9 +86,10 @@ function buildFilterMenu(query, groups, sort) {
   return lines.join("\n").slice(0, 4000);
 }
 
-function buildResultsMenu(results) {
-  const heading = "🔎 Rule34Video — all search results (" + results.length + ")\n\n";
-  const footer = "\n\nReply to any result list with its number to download it.";
+function buildResultsMenu(results, page, totalPages) {
+  const heading = "🔎 Rule34Video — page " + page + "/" + totalPages + " (" + results.length + " results)\n\n";
+  const nextPage = page < totalPages ? '\nReply "Next page" to load the next website page.' : "";
+  const footer = "\n\nReply to any result list with its number to download it." + nextPage;
   const chunks = [];
   let current = [], length = heading.length + footer.length;
   for (let index = 0; index < results.length; index++) {
@@ -153,10 +154,11 @@ async function executeSearch(ctx, state, promptKey, sourceStateKey) {
       pending.delete(sourceStateKey);
       return;
     }
-    const menu = buildResultsMenu(data.results);
+    const menu = buildResultsMenu(data.results, data.page || state.page || 1, data.total_pages || state.page || 1);
     const screenshot = await readFile(data.screenshot || screenshotPath);
     const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
-    const session = { mode: "results", key: state.key, query: state.query, results: data.results,
+    const session = { mode: "results", key: state.key, query: state.query, page: data.page || state.page || 1,
+      totalPages: data.total_pages || state.page || 1, results: data.results,
       chunks: menu.chunks, promptKey: image?.key, createdAt: Date.now(), selected: state.selected, sort: state.sort };
     storeSession(pending, state.key, image?.key, { ...session, chunkIndex: 0 });
     for (let index = 1; index < menu.captions.length; index++) {
@@ -182,7 +184,11 @@ async function handleReply(ctx, stateKey, current, answer) {
     return executeSearch(ctx, { ...current, selected }, current.promptKey, stateKey);
   }
 
-  if (!/^\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
+  if (["next", "next page"].includes(answer)) {
+    if (current.page >= current.totalPages) return reply("ℹ️ You're already on the last Rule34Video page.");
+    return executeSearch(ctx, { ...current, page: current.page + 1 }, current.promptKey, stateKey);
+  }
+  if (!/^\d+$/.test(answer)) return reply('❌ Reply with a video number or "Next page".');
   const index = Number(answer) - 1;
   if (index < 0 || index >= current.results.length) return reply("❌ Choose a video from 1 to " + current.results.length + ".");
   // Keep the original results session alive so more than one result can be selected.
@@ -240,10 +246,11 @@ export default {
           const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
           return sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: status?.key });
         }
-        const menu = buildResultsMenu(data.results);
+        const menu = buildResultsMenu(data.results, data.page || 1, data.total_pages || 1);
         const screenshot = await readFile(data.screenshot || screenshotPath);
         const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
-        const session = { mode: "results", key, query: parsed.query, results: data.results, chunks: menu.chunks,
+        const session = { mode: "results", key, query: parsed.query, page: data.page || 1,
+          totalPages: data.total_pages || 1, results: data.results, chunks: menu.chunks,
           promptKey: image?.key, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort };
         storeSession(pending, key, image?.key, { ...session, chunkIndex: 0 });
         for (let index = 1; index < menu.captions.length; index++) {
