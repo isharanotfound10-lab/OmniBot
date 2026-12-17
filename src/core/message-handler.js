@@ -55,15 +55,17 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
       const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
-      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p)$/i.test(selection);
+      const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p|yes|no|y|n|cancel)$/i.test(selection);
       if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
           [/Rule34Video Artist Gallery\s*[—-]\s*(?:choose an artist|choose a quality|choose pages)/i, "r34gdl"],
+          [/Rule34Video\s*[—-]\s*search quality/i, "r34"],
           [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
-          [/Rule34Video\s*[—-]\s*(?:search results|filter selection)/i, "r34"],
+          [/Rule34Video\s*[—-]\s*(?:search results|filter selection|page\s+\d+)/i, "r34"],
           [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
           [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
           [/HentaiFox\s*[—-]\s*search results/i, "hentaifox"],
+          [/HentaiGasm\s*[—-]\s*(?:search results|choose episodes|confirm download)/i, "hentaigasm"],
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]

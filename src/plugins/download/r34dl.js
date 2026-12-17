@@ -63,7 +63,19 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a selected Rule34Video video quality",
-  async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender, msg }) {
+  async getOptions(url) {
+    const parsed = new URL(url);
+    if (!["rule34video.com", "www.rule34video.com"].includes(parsed.hostname) ||
+        !/^\/(?:video|videos)\/\d+/.test(parsed.pathname)) {
+      throw new Error("Only Rule34Video video-page links are supported.");
+    }
+    const { stdout } = await runDownloader([url, "--list"]);
+    const options = parseOptions(stdout);
+    if (!options.length) throw new Error("The downloader returned no quality options.");
+    return options;
+  },
+
+  async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender, msg, thumbnail }) {
     const rawInput = args.join(" ").trim();
     // The shared reply router prefixes numbered menu replies with "reply".
     const input = rawInput.replace(/^reply\s+/i, "").trim();
@@ -85,8 +97,15 @@ export default {
         const { stdout } = await runDownloader([url, "--list"]);
         const options = parseOptions(stdout);
         if (!options.length) throw new Error("The downloader returned no quality options.");
-        const prompt = await reply("🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
-          "\n\nReply only with the number (1, 2, 3 or 4). This selection expires in 15 minutes.");
+        const qualityMenu = "🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
+          "\n\nReply only with the number (1, 2, 3 or 4). This selection expires in 15 minutes.";
+        let prompt;
+        if (thumbnail && /^https?:\/\//i.test(thumbnail)) {
+          try { prompt = await sock.sendMessage(chat, { image: { url: thumbnail }, caption: qualityMenu }); }
+          catch { prompt = await reply(qualityMenu); }
+        } else {
+          prompt = await reply(qualityMenu);
+        }
         storeSession(pending, key, prompt?.key, { url, options, promptKey: prompt?.key, createdAt: Date.now() });
         return prompt;
       } catch (error) {

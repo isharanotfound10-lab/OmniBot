@@ -4,14 +4,16 @@ import re
 import subprocess
 import sys
 import zipfile
+import requests
+from bs4 import BeautifulSoup
 from pathlib import Path
 
 from hentaifox_common import validate_gallery_url
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: hentaifox_downloader.py GALLERY_URL OUTPUT_DIR")
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("Usage: hentaifox_downloader.py GALLERY_URL OUTPUT_DIR [GALLERY_TITLE]")
 
     url = validate_gallery_url(sys.argv[1])
     gallery_id = url.rstrip("/").rsplit("/", 1)[-1]
@@ -50,7 +52,21 @@ def main():
     if not files:
         raise RuntimeError("gallery-dl completed but returned no image files.")
 
-    archive = root / ("HentaiFox-" + re.sub(r"[^0-9]", "", gallery_id) + ".zip")
+    title = (sys.argv[3] if len(sys.argv) >= 4 else "").strip()
+    if not title:
+        try:
+            response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=(15, 30))
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            node = soup.select_one(".g_title, h1, .gallery-title, title")
+            title = node.get_text(" ", strip=True) if node else ""
+        except Exception:
+            title = ""
+    title = " ".join(title.split())
+    title = "".join("_" if ch in '<>:"/\\\\|?*' or ord(ch) < 32 else ch for ch in title).strip(" ._")
+    if not title:
+        title = "HentaiFox-" + re.sub(r"[^0-9]", "", gallery_id)
+    archive = root / (title[:160] + ".zip")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as output:
         for file in files:
             output.write(file, file.relative_to(target).as_posix())

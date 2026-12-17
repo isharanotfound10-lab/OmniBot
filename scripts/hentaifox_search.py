@@ -2,6 +2,7 @@
 """Search HentaiFox and capture the visible search results."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -12,7 +13,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 def extract_results(page):
     return page.evaluate("""() => {
-      const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim();
       const seen = new Set(), out = [];
       const cards = [...document.querySelectorAll('.lc_galleries .thumb')];
 
@@ -66,6 +67,30 @@ def capture_results(page, screenshot_path):
     results.screenshot(path=str(screenshot_path), animations="disabled", timeout=20000)
 
 
+def dismiss_age_gate(page):
+    """Click HentaiFox's explicit 18+ Continue control when the gate is shown."""
+    controls = page.locator("button, a, [role='button'], input[type='button'], input[type='submit']")
+    for index in range(min(controls.count(), 80)):
+        control = controls.nth(index)
+        try:
+            if not control.is_visible() or not control.is_enabled():
+                continue
+            label = control.evaluate("""el => (el.innerText || el.value ||
+                el.getAttribute('aria-label') || el.getAttribute('title') || '')
+                .replace(/\s+/g, ' ').trim()""")
+            if re.search(r"I\s+am\s+18\s+years\s+or\s+older\s*[-–—]\s*Continue", label, re.I):
+                control.click(timeout=10000)
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=15000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(1000)
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("query")
@@ -83,15 +108,8 @@ def main():
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 1100}, user_agent=UA)
             page.goto(BASE, wait_until="domcontentloaded", timeout=60000)
-            # Dismiss HentaiFox's age-confirmation overlay when it is shown.
-            age_text = page.get_by_text("18 years or older - Continue", exact=False).first
-            try:
-                age_text.wait_for(state="visible", timeout=5000)
-                age_text.click(timeout=10000)
-                page.wait_for_timeout(800)
-            except Exception:
-                # Some visits may already have a valid site session and no gate.
-                pass
+            # Accept the site's explicit age gate before searching.
+            dismiss_age_gate(page)
             fields = page.locator('input[type="search"], input[name*="search" i], input[name="q"], input[name="s"], form input[type="text"]')
             field = None
             for i in range(min(fields.count(), 12)):
@@ -107,6 +125,7 @@ def main():
             field.fill(query)
             field.press("Enter")
             page.wait_for_load_state("domcontentloaded", timeout=30000)
+            dismiss_age_gate(page)
             page.wait_for_timeout(1200)
 
             for _ in range(args.page - 1):
@@ -117,6 +136,49 @@ def main():
                 page.wait_for_load_state("domcontentloaded", timeout=30000)
                 page.wait_for_timeout(700)
 
+            # Dismiss any gate shown on the search-results navigation before capture.
+            dismiss_age_gate(page)
+            # Wait for the actual gallery grid and its cards to finish rendering.
+            grid = page.locator(".lc_galleries").first
+            grid.wait_for(state="visible", timeout=30000)
+            page.wait_for_function(
+                "() => document.querySelectorAll('.lc_galleries .thumb').length > 0",
+                timeout=20000,
+            )
+            page.wait_for_timeout(1800)
+            # Force lazy-loaded thumbnails to load by scrolling through the
+            # whole results element, then wait for its images before parsing.
+            page.evaluate("""async () => {
+              const grid = document.querySelector(".lc_galleries");
+              if (!grid) return;
+              const images = [...grid.querySelectorAll("img")];
+              for (const img of images) {
+                img.loading = "eager";
+                img.setAttribute("loading", "eager");
+              }
+              const top = grid.getBoundingClientRect().top + window.scrollY;
+              const bottom = top + grid.scrollHeight;
+              const step = Math.max(450, Math.floor(window.innerHeight * 0.7));
+              for (let y = top; y < bottom; y += step) {
+                window.scrollTo(0, y);
+                await new Promise(resolve => setTimeout(resolve, 250));
+              }
+              window.scrollTo(0, bottom);
+              await new Promise(resolve => setTimeout(resolve, 900));
+              for (const img of images) {
+                img.scrollIntoView({block: "center"});
+                await Promise.race([
+                  new Promise(resolve => {
+                    if (img.complete) return resolve();
+                    img.addEventListener("load", resolve, {once:true});
+                    img.addEventListener("error", resolve, {once:true});
+                  }),
+                  new Promise(resolve => setTimeout(resolve, 1800))
+                ]);
+              }
+              window.scrollTo(0, top);
+              await new Promise(resolve => setTimeout(resolve, 400));
+            }""")
             results = extract_results(page)
             capture_results(page, shot)
             diagnostic = None if results else {

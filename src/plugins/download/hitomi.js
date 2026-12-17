@@ -37,32 +37,14 @@ function keyFor(chat, senderJid, sender) {
   return chat + ":" + (senderJid || sender);
 }
 
-function menu(results, page, chunkIndex = 0) {
-  const header = "🔎 Hitomi.la — search results (Page " + page + ")\n\n";
-  const footer = "\n\nReply with a gallery number to download it.\nThis selection expires in 20 minutes.";
-  const chunks = [];
-  let chunk = [];
-  let count = 0;
-  let caption = header;
-  for (const item of results) {
-    const line = (count + 1) + ". " + item.title + "\n";
-    if (chunk.length && (caption + line + footer + "\n" + (count + 2) + ". More results").length > 1024) {
-      chunks.push(chunk);
-      chunk = [];
-      caption = header;
-    }
-    chunk.push(item);
-    count++;
-    caption += count + ". " + item.title + "\n";
-  }
-  if (chunk.length) chunks.push(chunk);
-  const offset = chunks.slice(0, chunkIndex).reduce((n, part) => n + part.length, 0);
-  const current = chunks[chunkIndex] || [];
-  const lines = current.map((item, i) => (offset + i + 1) + ". " + item.title);
-  const nextNumber = offset + current.length + 1;
-  const action = chunkIndex < chunks.length - 1 ? "More results" : "Next page";
-  return { caption: (header + lines.join("\n") + footer + "\n" + nextNumber + ". " + action).slice(0, 1024), chunks };
+function menu(results, page) {
+  const text = "🔎 Hitomi.la — search results (Page " + page + ")\n\n" +
+    results.map((item, i) => (i + 1) + ". " + item.title).join("\n") +
+    "\n\nReply with a gallery number to download it.\nReply NEXT PAGE to load the next website page.\nThis selection expires in 20 minutes.";
+  if (text.length > 64000) throw new Error("This page has too many results to fit in one WhatsApp message (" + text.length + " characters).");
+  return text;
 }
+
 function noResultsMessage(data, prefix) {
   const diagnostic = data?.diagnostic;
   if (!diagnostic) return prefix;
@@ -95,23 +77,7 @@ export default {
         return reply("⌛ That Hitomi search selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
-      const chunkIndex = current.chunkIndex || 0;
-      const currentChunk = current.chunks?.[chunkIndex] || current.results;
-      const offset = (current.chunks || []).slice(0, chunkIndex).reduce((n, part) => n + part.length, 0);
-      const moreNumber = offset + currentChunk.length + 1;
-      if (answer === String(moreNumber) && chunkIndex < (current.chunks?.length || 1) - 1) {
-        const nextChunk = chunkIndex + 1;
-        const listing = menu(current.results, current.page, nextChunk);
-        if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
-        try {
-          await sock.sendMessage(chat, { image: current.screenshot, caption: listing.caption, edit: current.promptKey });
-          pending.set(replyKey, { ...current, chunkIndex: nextChunk, createdAt: Date.now() });
-        } catch (error) {
-          await reply("❌ Couldn't update the Hitomi results message. " + String(error.message || "").slice(0, 250));
-        }
-        return;
-      }
-      if (answer === "next" || answer === String(moreNumber)) {
+      if (answer === "next" || answer === "next page") {
         const nextPage = current.page + 1;
         if (active.has(key)) return reply("⏳ Your next Hitomi page is already loading.");
         active.add(key);
@@ -120,29 +86,14 @@ export default {
           const screenshotPath = path.join(workDir, "hitomi-results.png");
           const data = await runSearch(current.query, nextPage, screenshotPath);
           if (!data.results?.length) return reply(noResultsMessage(data, "❌ No more Hitomi results were found."));
-          const listing = menu(data.results, nextPage, 0);
           const screenshot = await readFile(data.screenshot || screenshotPath);
-          const image = await sock.sendMessage(chat, {
-            image: screenshot,
-            caption: listing.caption
-          });
+          await sock.sendMessage(chat, { image: screenshot, caption: "🔎 Hitomi.la — results screenshot (page " + nextPage + ")" });
+          const prompt = await sock.sendMessage(chat, { text: menu(data.results, nextPage) });
           await deleteMessage(sock, chat, current.promptKey);
-          await deleteMessage(sock, chat, current.imageKey);
           pending.delete(replyKey);
-          storeSession(pending, key, image?.key, {
-            ...current,
-            page: nextPage,
-            results: data.results,
-            chunks: listing.chunks,
-            chunkIndex: 0,
-            screenshot,
-            promptKey: image?.key,
-            imageKey: null,
-            createdAt: Date.now()
-          });
+          storeSession(pending, key, prompt?.key, { ...current, page: nextPage, results: data.results, promptKey: prompt?.key, imageKey: null, createdAt: Date.now() });
         } catch (error) {
-          await reply("❌ Could not load the next Hitomi page.\n" +
-            String(error.message || "Unknown error").slice(0, 600));
+          await reply("❌ Could not load the next Hitomi page. " + String(error.message || error).slice(0, 600));
         } finally {
           await rm(workDir, { recursive: true, force: true });
           active.delete(key);
@@ -150,7 +101,7 @@ export default {
         return;
       }
 
-      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number or choose Next.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number or NEXT PAGE.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.results.length) {
         return reply("❌ Choose a gallery from 1 to " + current.results.length + ", or " +
@@ -184,20 +135,16 @@ export default {
         else await reply(message);
         return;
       }
-      const listing = menu(data.results, 1, 0);
+      const listing = menu(data.results, 1);
       const screenshot = await readFile(data.screenshot || screenshotPath);
-      const image = await sock.sendMessage(chat, {
-        image: screenshot,
-        caption: listing.caption
-      });
+      await sock.sendMessage(chat, { image: screenshot, caption: "🔎 Hitomi.la — results screenshot (page 1)" });
+      const image = await sock.sendMessage(chat, { text: listing });
       await deleteMessage(sock, chat, status?.key);
       storeSession(pending, key, image?.key, {
         query: input,
         page: 1,
         results: data.results,
-        chunks: listing.chunks,
-        chunkIndex: 0,
-        screenshot,
+
         promptKey: image?.key,
         imageKey: null,
         createdAt: Date.now()

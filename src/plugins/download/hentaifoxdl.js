@@ -15,13 +15,13 @@ function extractUrl(input) {
 export default {
   name: "hentaifoxdl", aliases: [], category: "download",
   description: "Download a HentaiFox gallery into a ZIP archive",
-  async execute({ args, reply, sock, chat, msg, config }) {
+  async execute({ args, reply, sock, chat, msg, config, galleryTitle }) {
     const url = extractUrl(args.join(" ").trim());
     if (!url) return reply("ℹ️ Usage: .hentaifoxdl https://hentaifox.com/gallery/12345/");
     const workDir = await mkdtemp(path.join(config.tempDir, "hentaifox-"));
     try {
       await reply("📥 HentaiFox gallery download started. I'll send the ZIP when it's ready.");
-      const { stdout } = await execFileAsync("python3", [scriptPath, url, workDir], { timeout: 2 * 60 * 60 * 1000, maxBuffer: 3 * 1024 * 1024 });
+      const { stdout } = await execFileAsync("python3", [scriptPath, url, workDir, galleryTitle || ""], { timeout: 2 * 60 * 60 * 1000, maxBuffer: 3 * 1024 * 1024 });
       const zipName = (await readdir(workDir)).find(name => name.toLowerCase().endsWith(".zip"));
       if (!zipName) throw new Error("Downloader finished without producing a ZIP archive.");
       const zipPath = path.join(workDir, zipName), info = await stat(zipPath);
