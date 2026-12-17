@@ -77,8 +77,8 @@ function menu(title, items, instruction) {
 function parseEpisodeSelection(answer, episodes) {
   const value = answer.trim().toLowerCase();
   if (/^(?:all|all episodes|all eps)$/i.test(value)) return episodes;
-  if (!/^\\d+(?:[\\s,+]+\\d+)*$/.test(value)) return null;
-  const indexes = [...new Set(value.split(/[\\s,+]+/).filter(Boolean).map(Number))];
+  if (!/^\d+(?:[\s,+]+\d+)*$/.test(value)) return null;
+  const indexes = [...new Set(value.split(/[\s,+]+/).filter(Boolean).map(Number))];
   if (!indexes.length || indexes.some(number => number < 1 || number > episodes.length + 1)) return null;
   if (indexes.includes(episodes.length + 1)) return episodes;
   return indexes.map(number => episodes[number - 1]);
