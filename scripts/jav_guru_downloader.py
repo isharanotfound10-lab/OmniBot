@@ -180,13 +180,35 @@ def main():
 
     selected = media_candidates[0]
     media_url = selected["url"]
-    cookie_header = "; ".join(
-        f"{item['name']}={item['value']}" for item in browser_cookies
-        if item.get("name") and item.get("value")
-    )
+    # Playwright returns cookies for every origin visited. Only forward cookies
+    # whose domain/path/security scope matches the actual media URL; sending the
+    # entire browser jar can create oversized HTTP request headers.
+    media_parts = urlsplit(media_url)
+    media_host = (media_parts.hostname or "").lower()
+    media_path = media_parts.path or "/"
+    matching_cookies = []
+    for item in browser_cookies:
+        name = item.get("name")
+        value = item.get("value")
+        domain = (item.get("domain") or "").lstrip(".").lower()
+        cookie_path = item.get("path") or "/"
+        if not name or value is None or not domain:
+            continue
+        domain_matches = media_host == domain or media_host.endswith("." + domain)
+        path_matches = media_path.startswith(cookie_path)
+        secure_matches = not item.get("secure") or media_parts.scheme == "https"
+        if domain_matches and path_matches and secure_matches:
+            matching_cookies.append(f"{name}={value}")
+
+    cookie_header = "; ".join(matching_cookies)
     headers = f"Referer: {args.url}\r\nUser-Agent: {user_agent}\r\n"
     if cookie_header:
         headers += f"Cookie: {cookie_header}\r\n"
+    emit(
+        "DEBUG:Forwarding "
+        f"{len(matching_cookies)} media-host cookie(s) "
+        f"({len(cookie_header.encode('utf-8'))} cookie-header bytes)."
+    )
 
     emit(f"STATUS:Downloading the detected {selected['kind']} stream…")
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
