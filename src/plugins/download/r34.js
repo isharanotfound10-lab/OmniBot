@@ -86,35 +86,28 @@ function buildFilterMenu(query, groups, sort) {
   return lines.join("\n").slice(0, 4000);
 }
 
-function buildResultsMenu(results, page, totalPages, chunkIndex = 0) {
-  const heading = "🔎 Rule34Video — search results (Page " + page +
-    (totalPages > page ? "/" + totalPages : "") + ")\n\n";
-  const footer = "\n\nReply with a video number to download it.\nThis selection expires in 10 minutes.";
+function buildResultsMenu(results) {
+  const heading = "🔎 Rule34Video — all search results (" + results.length + ")\\n\\n";
+  const footer = "\\n\\nReply to any result list with its number to download it.";
   const chunks = [];
-  let current = [], length = heading.length;
-  for (const item of results) {
-    const line = (current.length + 1) + ". " + item.title +
-      (item.duration ? " · " + item.duration : "") + "\n";
-    if (current.length && length + line.length + footer.length + 24 > 950) {
-      chunks.push(current);
-      current = [];
-      length = heading.length;
+  let current = [], length = heading.length + footer.length;
+  for (let index = 0; index < results.length; index++) {
+    const item = results[index];
+    const line = (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "") + "\\n";
+    if (current.length && length + line.length > 2900) {
+      chunks.push(current); current = []; length = heading.length + footer.length;
     }
-    current.push(item);
-    length += line.length;
+    current.push(item); length += line.length;
   }
   if (current.length) chunks.push(current);
-  const offset = chunks.slice(0, chunkIndex).reduce((sum, chunk) => sum + chunk.length, 0);
-  const part = chunks[chunkIndex] || [];
-  const nextNumber = offset + part.length + 1;
-  const action = chunkIndex < chunks.length - 1 ? "More results" : "Next page";
-  const body = heading + part.map((item, index) =>
-    (offset + index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
-  ).join("\n") + footer;
-  return {
-    caption: (body + (chunkIndex < chunks.length - 1 || page < totalPages ? "\n" + nextNumber + ". " + action : "")).slice(0, 1024),
-    chunks,
-  };
+  const captions = chunks.map((chunk, chunkIndex) => {
+    const offset = chunks.slice(0, chunkIndex).reduce((sum, part) => sum + part.length, 0);
+    const range = "Results " + (offset + 1) + "–" + (offset + chunk.length) + " of " + results.length;
+    return (heading + range + "\\n\\n" + chunk.map((item, index) =>
+      (offset + index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
+    ).join("\\n") + footer).slice(0, 4096);
+  });
+  return { captions, chunks };
 }
 
 async function deleteMessage(sock, chat, key) {
@@ -159,16 +152,18 @@ async function executeSearch(ctx, state, promptKey, sourceStateKey) {
       pending.delete(sourceStateKey);
       return;
     }
-    const menu = buildResultsMenu(data.results, data.page, data.total_pages);
+    const menu = buildResultsMenu(data.results);
     const screenshot = await readFile(data.screenshot || screenshotPath);
-    const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
+    const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
+    const session = { mode: "results", key: state.key, query: state.query, results: data.results,
+      chunks: menu.chunks, promptKey: image?.key, createdAt: Date.now(), selected: state.selected, sort: state.sort };
+    storeSession(pending, state.key, image?.key, { ...session, chunkIndex: 0 });
+    for (let index = 1; index < menu.captions.length; index++) {
+      const sent = await sock.sendMessage(chat, { text: menu.captions[index] });
+      storeSession(pending, state.key, sent?.key, { ...session, promptKey: sent?.key, chunkIndex: index });
+    }
     await deleteMessage(sock, chat, promptKey);
     pending.delete(sourceStateKey);
-    storeSession(pending, state.key, image?.key, {
-      mode: "results", key: state.key, query: state.query, page: data.page,
-      totalPages: data.total_pages, results: data.results, chunks: menu.chunks,
-      chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: state.selected, sort: state.sort,
-    });
   } catch (error) {
     await sock.sendMessage(chat, { text: "❌ Rule34Video search failed.\n" + String(error.message || error).slice(0, 500), edit: promptKey });
     pending.delete(sourceStateKey);
@@ -186,50 +181,6 @@ async function handleReply(ctx, stateKey, current, answer) {
     return executeSearch(ctx, { ...current, selected }, current.promptKey, stateKey);
   }
 
-  const chunkIndex = current.chunkIndex || 0;
-  const part = current.chunks?.[chunkIndex] || current.results;
-  const offset = (current.chunks || []).slice(0, chunkIndex).reduce((sum, chunk) => sum + chunk.length, 0);
-  const nextNumber = offset + part.length + 1;
-  if (answer === String(nextNumber) && chunkIndex < (current.chunks?.length || 1) - 1) {
-    const menu = buildResultsMenu(current.results, current.page, current.totalPages, chunkIndex + 1);
-    await deleteMessage(sock, chat, msg?.key);
-    const image = await sock.sendMessage(chat, { image: current.screenshot, caption: menu.caption });
-    await deleteMessage(sock, chat, current.promptKey);
-    pending.delete(stateKey);
-    storeSession(pending, current.key, image?.key, { ...current, promptKey: image?.key, chunkIndex: chunkIndex + 1, createdAt: Date.now() });
-    return;
-  }
-  if ((answer === "next" || answer === String(nextNumber)) &&
-      chunkIndex === (current.chunks?.length || 1) - 1 && current.page < current.totalPages) {
-    if (active.has(current.key)) return reply("⏳ Your next Rule34Video page is already loading.");
-    active.add(current.key);
-    const workDir = await mkdtemp(path.join(ctx.config.tempDir, "r34-search-"));
-    try {
-      const screenshotPath = path.join(workDir, "r34-results.png");
-      const args = [
-        "search", "--query", current.query, "--page", String(current.page + 1),
-        "--tag-ids", current.selected.tag.join(","),
-        "--category-ids", current.selected.category.join(","),
-        "--model-ids", current.selected.artist.join(","),
-        "--sort", current.sort, "--screenshot", screenshotPath,
-      ];
-      const data = await runPython(args);
-      if (!data.results?.length) return reply("❌ No more Rule34Video results were found.");
-      const menu = buildResultsMenu(data.results, data.page, data.total_pages);
-      const screenshot = await readFile(data.screenshot || screenshotPath);
-      await deleteMessage(sock, chat, msg?.key);
-      const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
-      await deleteMessage(sock, chat, current.promptKey);
-      pending.delete(stateKey);
-      storeSession(pending, current.key, image?.key, { ...current, page: data.page, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, screenshot, promptKey: image?.key, createdAt: Date.now() });
-    } catch (error) {
-      await reply("❌ Could not load the next Rule34Video page.\n" + String(error.message || error).slice(0, 400));
-    } finally {
-      await rm(workDir, { recursive: true, force: true });
-      active.delete(current.key);
-    }
-    return;
-  }
   if (!/^\d+$/.test(answer)) return reply("❌ Reply with a video number or choose Next.");
   const index = Number(answer) - 1;
   if (index < 0 || index >= current.results.length) return reply("❌ Choose a video from 1 to " + current.results.length + ".");
@@ -288,11 +239,17 @@ export default {
           const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
           return sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: status?.key });
         }
-        const menu = buildResultsMenu(data.results, 1, data.total_pages);
+        const menu = buildResultsMenu(data.results);
         const screenshot = await readFile(data.screenshot || screenshotPath);
-        const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.caption });
+        const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
+        const session = { mode: "results", key, query: parsed.query, results: data.results, chunks: menu.chunks,
+          promptKey: image?.key, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort };
+        storeSession(pending, key, image?.key, { ...session, chunkIndex: 0 });
+        for (let index = 1; index < menu.captions.length; index++) {
+          const sent = await sock.sendMessage(chat, { text: menu.captions[index] });
+          storeSession(pending, key, sent?.key, { ...session, promptKey: sent?.key, chunkIndex: index });
+        }
         await deleteMessage(sock, chat, status?.key);
-        storeSession(pending, key, image?.key, { mode: "results", key, query: parsed.query, page: 1, totalPages: data.total_pages, results: data.results, chunks: menu.chunks, chunkIndex: 0, promptKey: image?.key, screenshot, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort });
         return;
         } finally {
           await rm(workDir, { recursive: true, force: true });
