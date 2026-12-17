@@ -87,14 +87,15 @@ function buildFilterMenu(query, groups, sort) {
 }
 
 function buildResultsMenu(results) {
-  const heading = "🔎 Rule34Video — all search results (" + results.length + ")\\n\\n";
-  const footer = "\\n\\nReply to any result list with its number to download it.";
+  const heading = "🔎 Rule34Video — all search results (" + results.length + ")\n\n";
+  const footer = "\n\nReply to any result list with its number to download it.";
   const chunks = [];
   let current = [], length = heading.length + footer.length;
   for (let index = 0; index < results.length; index++) {
     const item = results[index];
-    const line = (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "") + "\\n";
-    if (current.length && length + line.length > 2900) {
+    const line = (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "") + "\n";
+    const limit = chunks.length === 0 ? 850 : 2900;
+    if (current.length && length + line.length > limit) {
       chunks.push(current); current = []; length = heading.length + footer.length;
     }
     current.push(item); length += line.length;
@@ -103,9 +104,9 @@ function buildResultsMenu(results) {
   const captions = chunks.map((chunk, chunkIndex) => {
     const offset = chunks.slice(0, chunkIndex).reduce((sum, part) => sum + part.length, 0);
     const range = "Results " + (offset + 1) + "–" + (offset + chunk.length) + " of " + results.length;
-    return (heading + range + "\\n\\n" + chunk.map((item, index) =>
+    return (heading + range + "\n\n" + chunk.map((item, index) =>
       (offset + index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
-    ).join("\\n") + footer).slice(0, 4096);
+    ).join("\n") + footer).slice(0, 4096);
   });
   return { captions, chunks };
 }
