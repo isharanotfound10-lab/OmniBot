@@ -284,11 +284,6 @@ def search(query: str, screenshot_path: str, page_number: int = 1) -> dict:
                 # Some result grids hydrate after DOMContentLoaded. Give their
                 # cards a short chance to appear before parsing the final DOM.
                 page.wait_for_timeout(1500)
-                if url == target_url and not screenshot_saved:
-                    page.locator(GRID_SELECTORS["container"]).first.screenshot(
-                        path=screenshot_path, timeout=30000
-                    )
-                    screenshot_saved = True
                 return page.content()
 
             parser_diagnostics = {}
@@ -310,6 +305,11 @@ def search(query: str, screenshot_path: str, page_number: int = 1) -> dict:
                         break
                     target_url = following
             results = extract_search_cards(html, target_url) if html else []
+            if html and results:
+                page.locator(GRID_SELECTORS["container"]).first.screenshot(
+                    path=screenshot_path, timeout=30000
+                )
+                screenshot_saved = True
             output = {
                 "query": clean(query),
                 "page": page_number,
