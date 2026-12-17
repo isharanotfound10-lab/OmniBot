@@ -174,6 +174,7 @@ def extract_cards(html: str, page_url: str, diagnostics: dict | None = None) -> 
             or (image.get("alt") if image else "")
         )
         if not title:
+        title = re.sub(r"^\s*permalink\s+to\s*", "", title, flags=re.I).strip()
             continue
         stats["parser_titles_found"] += 1
         seen.add(url)
