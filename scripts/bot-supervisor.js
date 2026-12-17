@@ -346,4 +346,4 @@ startupComplete = true;
 if (selected.every(index => !bots.get(index).child && bots.get(index).status === "stopped")) {
   await shutdown("all selected bots stopped during startup");
 }
-console.log("[supervisor] Owner commands: .update, .rerun 1, .rerun 2, .rerun all, .status");
+console.log("[supervisor] Owner commands: .runbranch, .update, .rerun 1, .rerun 2, .rerun all, .status");
