@@ -131,6 +131,7 @@ jobs:
           rm -rf "$repo_restore"
           mkdir -p "$repo_restore"
 
+          # The dedicated bot-sessions branch is the primary, persistent store.
           if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
             echo "Found encrypted sessions in the bot-sessions branch."
             if git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$repo_restore"; then
@@ -148,6 +149,7 @@ jobs:
               done
             fi
           else
+            # One-time migration path: recover the newest existing Actions artifact.
             echo "No bot-sessions branch yet; checking older Actions artifacts for migration."
             mapfile -t run_ids < <(gh run list --workflow whatsapp.yml --limit 50 --json databaseId --jq '.[].databaseId')
             for run_id in "${run_ids[@]}"; do
@@ -282,30 +284,35 @@ jobs:
           rm -rf "$store"
           mkdir -p "$store/sessions"
 
+          # Start from the previous snapshot so accounts not changed in this run survive.
           if git fetch --no-tags origin bot-sessions >/dev/null 2>&1; then
             git archive FETCH_HEAD sessions 2>/dev/null | tar -x -C "$store" || true
+            mkdir -p "$store/sessions"
           fi
-          while IFS= read -r file; do
-            account="$(basename "$(dirname "$file")")"
-            account_id="$(printf '%s' "$account" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
-            destination="$store/sessions/$account_id"
-            mkdir -p "$destination"
-            if [[ "$file" == */session.enc ]]; then
-              cp "$file" "$destination/session.enc"
-              rm -f "$destination/session.invalid"
-            elif [[ "$file" == */session.invalid ]]; then
-              rm -f "$destination/session.enc"
-              touch "$destination/session.invalid"
-            fi
-          done < <(find "$backup" -type f -print)
 
-          git -C "$store" init -q
-          git -C "$store" config user.name "github-actions[bot]"
-          git -C "$store" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$store" add sessions
-          if git -C "$store" diff --cached --quiet; then
+          # Replace only accounts for which this run produced a new encrypted session
+          # or an invalidation marker. Other account backups remain untouched.
+          while IFS= read -r -d '' account_dir; do
+            account="$(basename "$account_dir")"
+            account_id="$(printf '%s' "$account" | openssl dgst -sha256 -hmac "$SESSION_ENCRYPTION_KEY" | awk '{print $NF}')"
+            rm -rf "$store/sessions/$account_id"
+            mkdir -p "$store/sessions"
+            cp -a "$account_dir" "$store/sessions/$account_id"
+          done < <(find "$backup" -mindepth 1 -maxdepth 1 -type d -print0)
+
+          # Keep the branch as a single-snapshot store: force-update one commit
+          # rather than growing a commit/history entry for every six-hour run.
+          git checkout --orphan bot-sessions
+          git clean -fdx
+          mkdir -p sessions
+          cp -a "$store/sessions/." sessions/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sessions
+          if git diff --cached --quiet; then
             echo "Encrypted session snapshot is unchanged."
             exit 0
           fi
-          git -C "$store" commit -m "Update encrypted WhatsApp sessions"
-          git -C "$store" push "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:bot-sessions
+          git commit -m "Update encrypted WhatsApp session snapshot"
+          git push --force origin HEAD:refs/heads/bot-sessions
+          echo "Encrypted WhatsApp sessions saved to the bot-sessions branch."
