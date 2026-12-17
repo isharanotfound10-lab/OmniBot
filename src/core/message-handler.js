@@ -68,7 +68,8 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/HentaiGasm\s*[—-]\s*(?:search results|choose episodes|confirm download)/i, "hentaigasm"],
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
-          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
+          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"]
         ];
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = activePrefix + route[1] + " reply " + selection;
