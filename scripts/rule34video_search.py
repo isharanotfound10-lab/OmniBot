@@ -249,6 +249,27 @@ def search(query, page, tag_ids, category_ids, model_ids, sort, screenshot_path=
     }
 
 
+def search_all_pages(query, tag_ids, category_ids, model_ids, sort, screenshot_path=None):
+    """Collect every page exposed by search pagination, keeping one screenshot."""
+    first = search(query, 1, tag_ids, category_ids, model_ids, sort, screenshot_path)
+    if not first["results"]:
+        return first
+    combined = list(first["results"])
+    seen = {item["url"] for item in combined}
+    total_pages = min(max(1, first["total_pages"]), 100)
+    for page in range(2, total_pages + 1):
+        result = search(query, page, tag_ids, category_ids, model_ids, sort)
+        for item in result["results"]:
+            if item["url"] not in seen:
+                seen.add(item["url"])
+                combined.append(item)
+        if not result["results"]:
+            break
+    first["results"] = combined
+    first["total_pages"] = total_pages
+    return first
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -268,7 +289,10 @@ def main():
         result = {"kind": args.kind, "query": args.query, "items": suggestions(args.kind, args.query)}
     else:
         split = lambda value: [part for part in value.split(",") if part]
-        result = search(args.query.strip(), args.page, split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort, args.screenshot)
+        if args.page != 1:
+            result = search(args.query.strip(), args.page, split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort, args.screenshot)
+        else:
+            result = search_all_pages(args.query.strip(), split(args.tag_ids), split(args.category_ids), split(args.model_ids), args.sort, args.screenshot)
     print(json.dumps(result, ensure_ascii=False))
 
 
