@@ -1,14 +1,19 @@
 import { spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(new URL("../../../scripts/jav_guru_downloader.py", import.meta.url));
 const SPLIT_THRESHOLD_BYTES = 1_900_000_000;
 const PART_TARGET_BYTES = 1_000_000_000;
+const searchScriptPath = fileURLToPath(new URL("../../../scripts/jav_guru_search.py", import.meta.url));
+const pending = new Map();
+const active = new Set();
+const TTL = 20 * 60 * 1000;
 
 function extractUrl(input) {
   const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
@@ -89,14 +94,127 @@ async function splitVideo(filePath, outputDir, onStatus) {
   return parts;
 }
 
+function runSearch(query, page, screenshotPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [searchScriptPath, query, "--page", String(page), "--screenshot", screenshotPath], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error((stderr || "JAV.GURU search failed").trim().slice(-900)));
+      try { resolve(JSON.parse(stdout)); }
+      catch { reject(new Error("JAV.GURU search returned invalid JSON.")); }
+    });
+  });
+}
+
+function searchMenu(results, page, totalPages) {
+  const lines = [
+    "🔎 JAV.GURU — search results",
+    "Page " + page + "/" + totalPages + " · " + results.length + " results",
+    "",
+    ...results.map((item, index) => (index + 1) + ". " + item.title),
+    "",
+    "Reply with a result number to download it.",
+    ...(page < totalPages ? ['Reply "Next page" to see more results.'] : []),
+    "Selection expires in 20 minutes."
+  ];
+  const output = lines.join("\n");
+  if (output.length > 64000) throw new Error("JAV.GURU results exceed WhatsApp's message limit.");
+  return output;
+}
+
+function keyFor(context) {
+  return context.chat + ":" + (context.senderJid || context.sender);
+}
+
 export default {
   name: "jguru",
   aliases: [],
   category: "download",
-  description: "Download a JAV.GURU video using its second stream provider",
-  async execute({ args, reply, sock, chat, config }) {
-    const url = extractUrl(args.join(" ").trim());
-    if (!url) return reply("ℹ️ Usage: .jguru https://jav.guru/123456/video-title/");
+  description: "Search JAV.GURU or download a video-page link",
+  async execute(context) {
+    const { args, reply, sock, chat, config } = context;
+    const input = args.join(" ").trim();
+    const key = keyFor(context);
+    const stateKey = sessionKey(context, key);
+    const current = pending.get(stateKey);
+
+    if (args[0]?.toLowerCase() === "reply") {
+      if (!current || Date.now() - current.createdAt > TTL) {
+        pending.delete(stateKey);
+        return reply("⌛ That JAV.GURU search selection expired. Search again.");
+      }
+      const answer = args.slice(1).join(" ").trim().toLowerCase();
+      if (answer === "next" || answer === "next page") {
+        if (current.page >= current.totalPages) return reply("ℹ️ You're already on the last JAV.GURU page.");
+        if (active.has(key)) return reply("⏳ Your next JAV.GURU page is already loading.");
+        active.add(key);
+        const workDir = await mkdtemp(path.join(config.tempDir, "jav-guru-search-"));
+        try {
+          const screenshotPath = path.join(workDir, "jav-guru-results.png");
+          const data = await runSearch(current.query, current.page + 1, screenshotPath);
+          if (!data.results?.length) return reply("ℹ️ No more JAV.GURU results were found.");
+          if (data.screenshot) {
+            const screenshot = await readFile(data.screenshot);
+            await sock.sendMessage(chat, { image: screenshot, caption: "🔎 JAV.GURU — results screenshot (page " + data.page + ")" });
+          }
+          const prompt = await reply(searchMenu(data.results, data.page, data.total_pages));
+          storeSession(pending, key, prompt?.key, {
+            query: current.query, page: data.page, totalPages: data.total_pages,
+            results: data.results, promptKey: prompt?.key, createdAt: Date.now()
+          });
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+          active.delete(key);
+        }
+        return;
+      }
+      if (!/^\d+$/.test(answer)) return reply('❌ Reply with a result number or "Next page".');
+      const index = Number(answer) - 1;
+      if (index < 0 || index >= current.results.length) {
+        return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+      }
+      // Keep the search session active so multiple results can be selected.
+      return this.execute({ ...context, args: [current.results[index].url], command: "jguru" });
+    }
+
+    const url = extractUrl(input);
+    if (!url && input) {
+      if (active.has(key)) return reply("⏳ A JAV.GURU search is already running for you.");
+      active.add(key);
+      const workDir = await mkdtemp(path.join(config.tempDir, "jav-guru-search-"));
+      const status = await reply("🔎 Searching JAV.GURU for: " + input);
+      try {
+        const screenshotPath = path.join(workDir, "jav-guru-results.png");
+        const data = await runSearch(input, 1, screenshotPath);
+        if (!data.results?.length) {
+          await editStatus(sock, chat, status?.key, "❌ No matching JAV.GURU videos found.");
+          return;
+        }
+        if (data.screenshot) {
+          const screenshot = await readFile(data.screenshot);
+          await sock.sendMessage(chat, { image: screenshot, caption: "🔎 JAV.GURU — results screenshot (page 1)" });
+        }
+        const prompt = await reply(searchMenu(data.results, data.page, data.total_pages));
+        if (status?.key) {
+          try { await sock.sendMessage(chat, { delete: status.key }); } catch {}
+        }
+        storeSession(pending, key, prompt?.key, {
+          query: input, page: data.page, totalPages: data.total_pages,
+          results: data.results, promptKey: prompt?.key, createdAt: Date.now()
+        });
+      } catch (error) {
+        await editStatus(sock, chat, status?.key,
+          "❌ JAV.GURU search failed.\n" + String(error.message || error).slice(0, 700));
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+        active.delete(key);
+      }
+      return;
+    }
+    if (!url) return reply("ℹ️ Usage: .jguru <search words> or .jguru <JAV.GURU video link>");
     let parsed;
     try { parsed = new URL(url); }
     catch { return reply("❌ Please provide a valid JAV.GURU video-page URL."); }
