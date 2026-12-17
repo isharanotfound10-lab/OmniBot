@@ -203,9 +203,73 @@ async function restartBot(bot) {
   return `Restart requested for Bot ${bot.index}. Its WhatsApp session will be saved before reconnecting.`;
 }
 
+async function listBranches() {
+  const token = process.env.GITHUB_TOKEN;
+  const repository = process.env.GITHUB_REPOSITORY;
+  if (!token || !repository) throw new Error("Branch switching is unavailable: the GitHub Actions token is missing.");
+  const response = await fetch(`https://api.github.com/repos/${repository}/branches?per_page=100`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28"
+    }
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 400);
+    throw new Error(`Could not list repository branches (HTTP ${response.status}). ${detail}`);
+  }
+  const branches = await response.json();
+  return branches.map(branch => branch.name).filter(name => name && name !== "bot-sessions").sort((a, b) => a.localeCompare(b));
+}
+
+async function dispatchBranch(ref) {
+  const token = process.env.GITHUB_TOKEN;
+  const repository = process.env.GITHUB_REPOSITORY;
+  if (!token || !repository) throw new Error("Branch switching is unavailable: the GitHub Actions token is missing.");
+  const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/whatsapp.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "x-github-api-version": "2022-11-28"
+    },
+    body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+  });
+  if (response.status !== 204) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new Error(`GitHub could not queue the run for branch "${ref}" (HTTP ${response.status}). ${detail}`);
+  }
+}
+
 async function handleCommand(body) {
   const action = String(body.action || "");
   if (action === "status") return { ok: true, message: "🤖 *OmniBot status*\n" + statusText() };
+  if (action === "branches") {
+    const branches = await listBranches();
+    if (!branches.length) throw new Error("No runnable branches were found.");
+    return {
+      ok: true,
+      message: "🌿 *OmniBot branch selection*\nReply to this message with a number:\n\n" +
+        branches.map((name, index) => `${index + 1}. ${name}`).join("\n") +
+        "\n\nThe current run will stop safely after the new run is queued."
+    };
+  }
+  if (action === "runbranch") {
+    const target = String(body.target || "");
+    if (!target || target.length > 255 || /[\\s~^:?*\\[\\\\]/.test(target) || target.startsWith("-") || target.endsWith("/") || target.includes("..")) {
+      throw new Error("That branch name is invalid. Use .runbranch and select a branch from the list.");
+    }
+    const branches = await listBranches();
+    if (!branches.includes(target)) throw new Error(`Branch "${target}" no longer exists or is not available.`);
+    await dispatchBranch(target);
+    console.log(`[supervisor] Queued replacement workflow from branch "${target}" for accounts: ${selected.join(",")}`);
+    setTimeout(() => void shutdown("branch switch dispatched"), 2500).unref();
+    return {
+      ok: true,
+      message: `🚀 *Branch switch queued!*\nStarting OmniBot from *${target}*. I’ll gracefully stop this run and save the WhatsApp sessions first, then GitHub Actions will start the new run.`
+    };
+  }
   if (action === "update") {
     const token = process.env.GITHUB_TOKEN;
     const repository = process.env.GITHUB_REPOSITORY;
