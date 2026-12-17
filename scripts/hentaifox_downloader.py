@@ -4,14 +4,16 @@ import re
 import subprocess
 import sys
 import zipfile
+import requests
+from bs4 import BeautifulSoup
 from pathlib import Path
 
 from hentaifox_common import validate_gallery_url
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: hentaifox_downloader.py GALLERY_URL OUTPUT_DIR")
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("Usage: hentaifox_downloader.py GALLERY_URL OUTPUT_DIR [GALLERY_TITLE]")
 
     url = validate_gallery_url(sys.argv[1])
     gallery_id = url.rstrip("/").rsplit("/", 1)[-1]
