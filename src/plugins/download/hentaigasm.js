@@ -130,28 +130,9 @@ export default {
       }
       const answer = args.slice(1).join(" ").trim();
       if (current.stage === "results") {
-        const pageSize = 10;
-        const page = current.page || 1;
-        if (answer.toLowerCase() === "next") {
-          const nextPage = page + 1;
-          if ((nextPage - 1) * pageSize >= current.results.length) {
-            return reply("❌ There are no more HentaiGasm search results.");
-          }
-          await deleteMessage(sock, chat, current.promptKey);
-          const prompt = await reply(menu(
-            "🔎 HentaiGasm — search results (page " + nextPage + "/" + Math.ceil(current.results.length / pageSize) + ")",
-            current.results.slice((nextPage - 1) * pageSize, nextPage * pageSize),
-            "Reply with a result number, or NEXT for more."
-          ));
-          storeSession(pending, fallback, prompt?.key, {
-            ...current, page: nextPage, promptKey: prompt?.key, createdAt: Date.now()
-          });
-          pending.delete(replyKey);
-          return;
-        }
-        if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number, or NEXT for more.");
-        const selected = current.results[(page - 1) * pageSize + Number(answer) - 1];
-        if (!selected) return reply("❌ Choose a result from 1 to " + Math.min(pageSize, current.results.length - (page - 1) * pageSize) + ".");
+        if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a result number.");
+        const selected = current.results[Number(answer) - 1];
+        if (!selected) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
         if (active.has(fallback)) return reply("⏳ A HentaiGasm request is already running for you.");
         active.add(fallback);
         try {
@@ -172,7 +153,7 @@ export default {
             selectedResult: selected, promptKey: prompt?.key, createdAt: Date.now()
           });
         } catch (error) {
-          await reply("❌ Could not load the HentaiGasm episode list.\n" +
+          await reply("❌ Could not load the HentaiGasm episode list.\\n" +
             String(error.message || "Unknown error").slice(0, 700));
         } finally {
           active.delete(fallback);
@@ -264,12 +245,10 @@ export default {
         caption: "🔎 HentaiGasm — search results screenshot"
       });
       const results = data.results;
-      const pageSize = 10;
-      const prompt = await reply(menu(
-        "🔎 HentaiGasm — search results (page 1/" + Math.ceil(results.length / pageSize) + "; " + data.count + " found)",
-        results.slice(0, pageSize),
-        "Reply with a result number, or NEXT for more."
-      ));
+      const listing = menu("🔎 HentaiGasm — search results (" + results.length + " found)", results,
+        "Reply with a result number to open its episode list.");
+      if (listing.length > 64000) throw new Error("This page has too many results to fit in one WhatsApp message (" + listing.length + " characters).");
+      const prompt = await reply(listing);
       await deleteMessage(sock, chat, status?.key);
       storeSession(pending, fallback, prompt?.key, {
         stage: "results", query: input, results, page: 1, promptKey: prompt?.key, createdAt: Date.now()
