@@ -177,7 +177,9 @@ export default {
         return reply("❌ Choose a result from 1 to " + current.results.length + ".");
       }
       // Keep the search session active so multiple results can be selected.
-      return this.execute({ ...context, args: [current.results[index].url], command: "jguru" });
+      const downloader = context.plugins?.find(plugin => plugin.name === "jguru");
+      if (!downloader) return reply("❌ The existing JAV.GURU downloader plugin is not loaded.");
+      return downloader.execute({ ...context, args: [current.results[index].url], command: "jguru" });
     }
 
     const url = extractUrl(input);
