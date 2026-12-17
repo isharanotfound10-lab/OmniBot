@@ -60,7 +60,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         const routes = [
           [/Rule34Video Artist Gallery\s*[—-]\s*(?:choose an artist|choose a quality|choose pages)/i, "r34gdl"],
           [/Rule34Video\s*[—-]\s*choose a quality/i, "r34dl"],
-          [/Rule34Video\s*[—-]\s*(?:search results|filter selection|page\\s+\\d+)/i, "r34"],
+          [/Rule34Video\s*[—-]\s*(?:search results|filter selection|page\s+\d+)/i, "r34"],
           [/Hentai2Read\s*[—-]\s*search results/i, "h2r"],
           [/Hitomi\.la\s*[—-]\s*search results/i, "hitomi"],
           [/HentaiFox\s*[—-]\s*search results/i, "hentaifox"],
