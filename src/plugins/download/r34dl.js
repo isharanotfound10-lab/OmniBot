@@ -100,7 +100,7 @@ export default {
         const qualityMenu = "🎞️ Rule34Video — choose a quality:\n\n" + formatOptions(options) +
           "\n\nReply only with the number (1, 2, 3 or 4). This selection expires in 15 minutes.";
         let prompt;
-        if (thumbnail && /^https?:\\/\\//i.test(thumbnail)) {
+        if (thumbnail && /^https?:\/\//i.test(thumbnail)) {
           try { prompt = await sock.sendMessage(chat, { image: { url: thumbnail }, caption: qualityMenu }); }
           catch { prompt = await reply(qualityMenu); }
         } else {
