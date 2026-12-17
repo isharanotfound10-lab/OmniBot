@@ -63,6 +63,18 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a selected Rule34Video video quality",
+  async getOptions(url) {
+    const parsed = new URL(url);
+    if (!["rule34video.com", "www.rule34video.com"].includes(parsed.hostname) ||
+        !/^\\/(?:video|videos)\\/\\d+/.test(parsed.pathname)) {
+      throw new Error("Only Rule34Video video-page links are supported.");
+    }
+    const { stdout } = await runDownloader([url, "--list"]);
+    const options = parseOptions(stdout);
+    if (!options.length) throw new Error("The downloader returned no quality options.");
+    return options;
+  },
+
   async execute({ args, reply, sock, chat, config, isOwner, senderJid, sender, msg, thumbnail }) {
     const rawInput = args.join(" ").trim();
     // The shared reply router prefixes numbered menu replies with "reply".
