@@ -31,8 +31,27 @@ export default {
         pending.delete(key);
         return reply("⌛ I couldn't find that selection. Reply directly to the HentaiFox results image with just the number (1, 2, 3, etc.).");
       }
-      const answer = (args[0]?.toLowerCase() === "reply" ? args.slice(1) : args).join(" ").trim();
-      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number, e.g. .hentaifox reply 1.");
+      const answer = (args[0]?.toLowerCase() === "reply" ? args.slice(1) : args).join(" ").trim().toLowerCase();
+      if (answer === "next" || answer === "next page") {
+        if (active.has(fallback)) return reply("⏳ Your next HentaiFox page is already loading.");
+        active.add(fallback);
+        const workDir = await mkdtemp(path.join(config.tempDir, "hentaifox-search-"));
+        try {
+          const nextPage = current.page + 1;
+          const screenshotPath = path.join(workDir, "hentaifox-results.png");
+          const data = await runSearch(current.query, nextPage, screenshotPath);
+          if (!data.results?.length) return reply("ℹ️ There are no more HentaiFox results.");
+          const screenshot = await readFile(data.screenshot || screenshotPath);
+          await sock.sendMessage(chat, { image: screenshot, caption: "🦊 HentaiFox — results screenshot (page " + nextPage + ")" });
+          const prompt = await sock.sendMessage(chat, { text: listing(data.results, nextPage) });
+          await deleteMessage(sock, chat, current.promptKey);
+          storeSession(pending, fallback, prompt?.key, { query: current.query, page: nextPage, results: data.results, promptKey: prompt?.key, createdAt: Date.now() });
+        } catch (error) {
+          await reply("❌ Could not load the next HentaiFox page. " + String(error.message || error).slice(0, 600));
+        } finally { await rm(workDir, { recursive: true, force: true }); active.delete(fallback); }
+        return;
+      }
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a gallery number or NEXT PAGE.");
       const selected = current.results[Number(answer) - 1];
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (context.msg?.key) await deleteMessage(sock, chat, context.msg.key);
@@ -54,9 +73,10 @@ export default {
       const screenshotPath = path.join(workDir, "hentaifox-results.png"), data = await runSearch(input, 1, screenshotPath);
       if (!data.results?.length) { const msg = "❌ No matching HentaiFox galleries found." + (data.diagnostic?.message ? "\n" + data.diagnostic.message : ""); if (status?.key) await sock.sendMessage(chat, { text:msg, edit:status.key }); else await reply(msg); return; }
       const screenshot = await readFile(data.screenshot || screenshotPath);
-      const image = await sock.sendMessage(chat, { image:screenshot, caption:listing(data.results, 1) });
+      await sock.sendMessage(chat, { image:screenshot, caption:"🦊 HentaiFox — results screenshot (page 1)" });
+      const prompt = await sock.sendMessage(chat, { text:listing(data.results, 1) });
       await deleteMessage(sock, chat, status?.key);
-      storeSession(pending, fallback, image?.key, { query:input, page:1, results:data.results, screenshot, promptKey:image?.key, createdAt:Date.now() });
+      storeSession(pending, fallback, prompt?.key, { query:input, page:1, results:data.results, promptKey:prompt?.key, createdAt:Date.now() });
     } catch (error) { await reply("❌ HentaiFox search failed.\n" + String(error.message || "Unknown error").slice(0, 700)); }
     finally { await rm(workDir, { recursive:true, force:true }); active.delete(fallback); }
   }
