@@ -54,7 +54,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
       // Route selections using the exact quoted menu, not the latest search.
       const quotedText = getQuotedText(msg);
       const selection = text.trim();
-      const numeric = /^(?:next|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
+      const numeric = /^(?:next(?:\s+page)?|\d+(?:\+\d+)*(?:\s*,\s*\d+(?:\+\d+)*)*)$/i.test(selection);
       const xAnimeSpecial = /^(?:all|all episodes|all eps|480p|720p|1080p|yes|no|y|n|cancel)$/i.test(selection);
       if (owner && (numeric || xAnimeSpecial)) {
         const routes = [
@@ -68,7 +68,8 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/HentaiGasm\s*[—-]\s*(?:search results|choose episodes|confirm download)/i, "hentaigasm"],
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
-          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"]
+          [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
+          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"]
         ];
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = activePrefix + route[1] + " reply " + selection;
