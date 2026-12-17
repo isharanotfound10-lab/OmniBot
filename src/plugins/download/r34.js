@@ -7,7 +7,7 @@ import { sessionKey, storeSession } from "../../core/reply-session.js";
 const scriptPath = fileURLToPath(new URL("../../../scripts/rule34video_search.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
-const TTL = 10 * 60 * 1000;
+const TTL = 15 * 60 * 1000;
 const SORTS = {
   newest: "post_date",
   views: "video_viewed",
