@@ -10,7 +10,7 @@ class HentaiGasmEngineTests(unittest.TestCase):
     def test_search_url_uses_site_path_format(self):
         self.assertEqual(
             engine.build_search_url("step sis"),
-            "https://hentaigasm.com/s=step+sis",
+            "https://hentaigasm.com/?s=step+sis",
         )
 
     def test_extracts_cards_from_loop_content(self):
