@@ -87,29 +87,15 @@ function buildFilterMenu(query, groups, sort) {
 }
 
 function buildResultsMenu(results, page, totalPages) {
-  const heading = "🔎 Rule34Video — page " + page + "/" + totalPages + " (" + results.length + " results)\n\n";
-  const nextPage = page < totalPages ? '\nReply "Next page" to load the next website page.' : "";
-  const footer = "\n\nReply to any result list with its number to download it." + nextPage;
-  const chunks = [];
-  let current = [], length = heading.length + footer.length;
-  for (let index = 0; index < results.length; index++) {
-    const item = results[index];
-    const line = (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "") + "\n";
-    const limit = chunks.length === 0 ? 850 : 2900;
-    if (current.length && length + line.length > limit) {
-      chunks.push(current); current = []; length = heading.length + footer.length;
-    }
-    current.push(item); length += line.length;
-  }
-  if (current.length) chunks.push(current);
-  const captions = chunks.map((chunk, chunkIndex) => {
-    const offset = chunks.slice(0, chunkIndex).reduce((sum, part) => sum + part.length, 0);
-    const range = "Results " + (offset + 1) + "–" + (offset + chunk.length) + " of " + results.length;
-    return (heading + range + "\n\n" + chunk.map((item, index) =>
-      (offset + index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
-    ).join("\n") + footer).slice(0, 4096);
-  });
-  return { captions, chunks };
+  const heading = "🔎 Rule34Video — page " + page + "/" + totalPages + " (" + results.length + " results)\\n\\n";
+  const lines = results.map((item, index) =>
+    (index + 1) + ". " + item.title + (item.duration ? " · " + item.duration : "")
+  );
+  const footer = "\\n\\nReply with a result number to download it." +
+    (page < totalPages ? '\\nReply "Next page" to load the next website page.' : "");
+  const text = heading + lines.join("\\n") + footer;
+  if (text.length > 64000) throw new Error("This page has too many results to fit in one WhatsApp message (" + text.length + " characters).");
+  return text;
 }
 
 async function deleteMessage(sock, chat, key) {
@@ -154,17 +140,14 @@ async function executeSearch(ctx, state, promptKey, sourceStateKey) {
       pending.delete(sourceStateKey);
       return;
     }
-    const menu = buildResultsMenu(data.results, data.page || state.page || 1, data.total_pages || state.page || 1);
+    const listing = buildResultsMenu(data.results, data.page || state.page || 1, data.total_pages || state.page || 1);
     const screenshot = await readFile(data.screenshot || screenshotPath);
-    const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
+    await sock.sendMessage(chat, { image: screenshot, caption: "🔎 Rule34Video — results screenshot" });
+    const image = await sock.sendMessage(chat, { text: listing });
     const session = { mode: "results", key: state.key, query: state.query, page: data.page || state.page || 1,
       totalPages: data.total_pages || state.page || 1, results: data.results,
-      chunks: menu.chunks, promptKey: image?.key, createdAt: Date.now(), selected: state.selected, sort: state.sort };
-    storeSession(pending, state.key, image?.key, { ...session, chunkIndex: 0 });
-    for (let index = 1; index < menu.captions.length; index++) {
-      const sent = await sock.sendMessage(chat, { text: menu.captions[index] });
-      storeSession(pending, state.key, sent?.key, { ...session, promptKey: sent?.key, chunkIndex: index });
-    }
+      promptKey: image?.key, createdAt: Date.now(), selected: state.selected, sort: state.sort };
+    storeSession(pending, state.key, image?.key, session);
     await deleteMessage(sock, chat, promptKey);
     pending.delete(sourceStateKey);
   } catch (error) {
@@ -246,17 +229,14 @@ export default {
           const diagnostic = data.diagnostic?.body ? "\n\n" + data.diagnostic.body.slice(0, 300) : "";
           return sock.sendMessage(chat, { text: "❌ No matching Rule34Video videos found." + diagnostic, edit: status?.key });
         }
-        const menu = buildResultsMenu(data.results, data.page || 1, data.total_pages || 1);
+        const listing = buildResultsMenu(data.results, data.page || 1, data.total_pages || 1);
         const screenshot = await readFile(data.screenshot || screenshotPath);
-        const image = await sock.sendMessage(chat, { image: screenshot, caption: menu.captions[0] });
+        await sock.sendMessage(chat, { image: screenshot, caption: "🔎 Rule34Video — results screenshot" });
+        const image = await sock.sendMessage(chat, { text: listing });
         const session = { mode: "results", key, query: parsed.query, page: data.page || 1,
-          totalPages: data.total_pages || 1, results: data.results, chunks: menu.chunks,
+          totalPages: data.total_pages || 1, results: data.results,
           promptKey: image?.key, createdAt: Date.now(), selected: { tag: [], category: [], artist: [] }, sort: parsed.sort };
-        storeSession(pending, key, image?.key, { ...session, chunkIndex: 0 });
-        for (let index = 1; index < menu.captions.length; index++) {
-          const sent = await sock.sendMessage(chat, { text: menu.captions[index] });
-          storeSession(pending, key, sent?.key, { ...session, promptKey: sent?.key, chunkIndex: index });
-        }
+        storeSession(pending, key, image?.key, session);
         await deleteMessage(sock, chat, status?.key);
         return;
         } finally {
