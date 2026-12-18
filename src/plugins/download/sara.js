@@ -1,9 +1,32 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/sra_downloader.py", import.meta.url));
+const searchPath = fileURLToPath(new URL("../../../scripts/sra_search.py", import.meta.url));
+const pending = new Map();
+const TTL = 20 * 60 * 1000;
+const keyFor = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
+function runSearch(query, screenshot) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [searchPath, query, screenshot], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", chunk => out += chunk.toString());
+    child.stderr.on("data", chunk => err += chunk.toString());
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error((err || out || "SaradaHentai search failed").trim().slice(-900)));
+      try { resolve(JSON.parse(out)); } catch { reject(new Error("SaradaHentai search returned invalid JSON.")); }
+    });
+  });
+}
+function searchMenu(data) {
+  const menu = ["🔎 SaradaHentai — search results", "", ...data.results.map((r, i) => (i + 1) + ". " + r.title), "", "Reply to this message with a number to download the result.", "This selection expires in 20 minutes."].join("\\n");
+  if (menu.length > 64000) throw new Error("Search results exceed WhatsApp message limit.");
+  return menu;
+}
 const extractUrl = input => (input.match(/https?:\/\/[^\s<>]+/i)?.[0] || "").replace(/[),.]+$/, "");
 const active = new Set();
 const MAX_UPLOAD_BYTES = 2_000_000_000;
