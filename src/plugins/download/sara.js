@@ -195,7 +195,7 @@ export default {
     } catch (error) {
       const message = String(error.message || error);
       console.error("[sara] " + message);
-      try { await reply("❌ SaradaHentai download failed.\\n" + message.slice(0, 900)); } catch {}
+      try { await reply("❌ SaradaHentai download failed.\n" + message.slice(0, 900)); } catch {}
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(chat);
