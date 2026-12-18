@@ -168,6 +168,24 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950})
+
+        # Block only top-level navigations away from SaradaHentai. Keep external
+        # CDN/media requests allowed because the actual video is hosted elsewhere.
+        def guard_external_navigation(route):
+            request = route.request
+            try:
+                if request.is_navigation_request() and request.frame.parent_frame is None:
+                    destination = urlsplit(request.url)
+                    host = (destination.hostname or "").lower()
+                    if host not in HOSTS:
+                        emit("STATUS:Blocked external redirect: " + request.url[:350])
+                        route.abort("blockedbyclient")
+                        return
+            except Exception:
+                pass
+            route.continue_()
+
+        context.route("**/*", guard_external_navigation)
         ad_skipped = [False]
         def capture(request):
             value = request.url
@@ -201,6 +219,9 @@ def main() -> int:
         context.on("request", capture)
         page = context.new_page()
         pages.append(page)
+        # Close ad popups/new tabs immediately; context routing above also
+        # prevents them from navigating to third-party top-level pages.
+        page.on("popup", lambda popup: popup.close())
         DEBUG_PAGE = page
         emit("STATUS:Opening SaradaHentai page…")
         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
