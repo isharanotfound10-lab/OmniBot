@@ -218,10 +218,10 @@ def main():
                         try:
                             items = frame.evaluate("""() => {
                                 const out = [];
+                                const add = value => {
+                                    if (value && typeof value === 'string') out.push(value);
+                                };
                                 for (const v of document.querySelectorAll('video')) {
-                                    const add = value => {
-                                        if (value && typeof value === 'string') out.push(value);
-                                    };
                                     add(v.currentSrc); add(v.src); add(v.getAttribute('src'));
                                     for (const s of v.querySelectorAll('source')) {
                                         add(s.src); add(s.getAttribute('src'));
