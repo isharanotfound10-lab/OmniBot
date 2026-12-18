@@ -244,7 +244,7 @@ def main() -> int:
                 pass
 
             skip = page.locator(".skip_button .js-skipHref").first
-            skip_deadline = time.monotonic() + 60
+            skip_deadline = time.monotonic() + 4.0
             skipped = False
             while time.monotonic() < skip_deadline:
                 try:
@@ -253,28 +253,26 @@ def main() -> int:
                         ad_skipped[0] = True
                         media.clear()
                         skipped = True
-                        emit("STATUS:Advertisement skipped. Waiting for the actual video stream…")
-                        page.wait_for_timeout(900)
-                        # Some player skins require a second Play click after the ad closes.
-                        play = page.locator(".fluid_initial_play").first
-                        try:
-                            if play.count() and play.is_visible():
-                                play.click(timeout=3000)
-                        except Exception:
-                            pass
+                        emit("STATUS:Advertisement detected and skipped. Waiting for the actual video stream…")
+                        page.wait_for_timeout(700)
                         break
                 except Exception:
                     pass
-                page.wait_for_timeout(250)
+                page.wait_for_timeout(200)
 
             if not skipped:
-                save_debug_screenshot(page, output_dir)
-                # Include a compact network trace so the workflow log shows what
-                # the player requested even when its skip control is absent.
-                for item in observed_media[-20:]:
-                    emit("DEBUG_MEDIA:" + item["kind"] + " " + item["url"][:500])
-                browser.close()
-                raise RuntimeError("The advertisement's Skip Ad control did not appear within 60 seconds. Screenshot and media-request diagnostics were saved.")
+                # No ad/skip control appeared quickly. Treat this as a direct-play
+                # page: click the player overlay again rather than waiting 60s.
+                emit("STATUS:No Skip Ad button appeared in 4 seconds; clicking Play again…")
+                media.clear()
+                try:
+                    play = page.locator(".fluid_initial_play").first
+                    if play.count():
+                        play.click(timeout=5000, force=True)
+                except Exception as exc:
+                    emit("WARNING:Second Play click did not complete: " + str(exc)[:180])
+                ad_skipped[0] = True
+                page.wait_for_timeout(500)
 
             # Only post-skip media requests are accepted by capture().
             deadline = time.monotonic() + 60
