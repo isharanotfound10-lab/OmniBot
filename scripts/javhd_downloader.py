@@ -24,7 +24,7 @@ def main():
    if urlparse(opts[a.index]["href"]).hostname not in ("mycloudz.cc","www.mycloudz.cc"): raise RuntimeError("Invalid quality link.")
    emit("Opening selected quality…");page.goto(opts[a.index]["href"],wait_until="domcontentloaded",timeout=60000)
    emit("Waiting for download control…");btn=page.locator("button.submit-btn").first;btn.wait_for(state="visible",timeout=45000);page.wait_for_timeout(5000)
-   challenge=page.locator('iframe[src*="recaptcha"],.rc-imageselect,[id*="recaptcha"]')
+   challenge=page.locator('iframe[src*="/recaptcha/api2/bframe"],iframe[src*="/recaptcha/enterprise/bframe"],.rc-imageselect,.rc-audiochallenge,[id="rc-imageselect"],[id="rc-audio"]')
    if any(challenge.nth(i).is_visible() for i in range(challenge.count())): raise RuntimeError("A CAPTCHA challenge appeared; it must be completed manually.")
    emit("Clicking Mycloudz download control…");btn.click()
    link=page.locator('a.btn.submit-btn[href*="acek-cdn.com"],a.btn.submit-btn:has-text("Direct Download Link")').first;link.wait_for(state="visible",timeout=30000)
