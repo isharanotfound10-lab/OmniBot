@@ -114,6 +114,35 @@ def download_video(url: str, kind: str, headers: str, output: Path) -> None:
         raise RuntimeError("The media downloader produced an empty video.")
 
 
+
+def download_direct_file(url: str, page_url: str, cookies: list[dict], output: Path) -> None:
+    """Download the exact MP4 URL exposed by Sarada's video element."""
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": UA,
+        "Referer": page_url,
+        "Accept": "*/*",
+    })
+    for cookie in cookies:
+        try:
+            session.cookies.set(
+                cookie["name"], cookie["value"],
+                domain=cookie.get("domain"), path=cookie.get("path", "/")
+            )
+        except Exception:
+            pass
+    with session.get(url, stream=True, timeout=(30, 120)) as response:
+        response.raise_for_status()
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "text/html" in content_type:
+            raise RuntimeError("The player source returned HTML instead of a video file.")
+        with output.open("wb") as handle:
+            for chunk in response.iter_content(1024 * 1024):
+                if chunk:
+                    handle.write(chunk)
+    if not output.is_file() or output.stat().st_size == 0:
+        raise RuntimeError("The direct video download produced an empty file.")
+
 def collect_images(page) -> list[str]:
     # Scroll through the full page to trigger lazy-loaded reader/gallery images.
     for _ in range(18):
@@ -280,98 +309,101 @@ def main() -> int:
         emit("STATUS:Detected " + content_type.upper() + ": " + base)
 
         if content_type == "video":
-            # Start playback once, then wait 3.5 seconds for the optional ad UI.
+            # Sarada signals an ad by rendering .skip_button_disabled with a
+            # countdown. Wait for it to become the enabled Skip Ad link.
             play = page.locator(".fluid_initial_play").first
             try:
                 if play.count() and play.is_visible():
                     play.click(timeout=5000)
-                    emit("STATUS:Clicked Play; checking for an optional advertisement…")
+                    emit("STATUS:Clicked Play; checking for the site's ad indicator…")
+            except Exception as exc:
+                emit("WARNING:Initial Play click: " + str(exc)[:160])
+
+            disabled_skip = page.locator(".skip_button_disabled").first
+            enabled_skip = page.locator(".skip_button .js-skipHref").first
+            try:
+                page.wait_for_selector(
+                    ".skip_button_disabled, .skip_button .js-skipHref",
+                    state="attached", timeout=5000
+                )
             except Exception:
                 pass
 
-            page.wait_for_timeout(3500)
-            skip = page.locator(".skip_button .js-skipHref").first
-            skipped = False
+            has_ad_countdown = False
             try:
-                if skip.count() and skip.is_visible() and skip.is_enabled():
-                    skip.click(timeout=5000)
-                    ad_skipped[0] = True
-                    media.clear()
-                    skipped = True
-                    emit("STATUS:Advertisement detected; clicked Skip Ad.")
-                    page.wait_for_timeout(500)
-                    # After skipping, click the player overlay again only if it is visible.
-                    play = page.locator(".fluid_initial_play").first
+                has_ad_countdown = disabled_skip.count() > 0 and disabled_skip.is_visible()
+            except Exception:
+                pass
+
+            if has_ad_countdown:
+                emit("STATUS:Advertisement countdown detected; waiting for Skip Ad…")
+                deadline = time.monotonic() + 90
+                clicked = False
+                while time.monotonic() < deadline:
                     try:
-                        if play.count() and play.is_visible():
-                            play.click(timeout=4000)
-                            emit("STATUS:Clicked Play again after skipping the ad.")
-                    except Exception as exc:
-                        emit("WARNING:Post-ad Play click failed: " + str(exc)[:180])
-                    page.wait_for_timeout(500)
-                else:
-                    # No skip control after 3.5 seconds means this is a no-ad
-                    # playback. Promote the media request(s) already observed
-                    # since the initial Play click instead of waiting for a
-                    # request that will never fire again.
-                    emit("STATUS:No Skip Ad button after 3.5 seconds; using the video request already observed.")
-                    ad_skipped[0] = True
-                    media.extend(
-                        dict(item, after_skip=True)
-                        for item in observed_media
-                        if not any(existing["url"] == item["url"] for existing in media)
-                    )
-            except Exception as exc:
-                emit("WARNING:Could not inspect the Skip Ad control: " + str(exc)[:180])
+                        if enabled_skip.count() and enabled_skip.is_visible() and enabled_skip.is_enabled():
+                            enabled_skip.click(timeout=5000)
+                            clicked = True
+                            emit("STATUS:Clicked the enabled Skip Ad button.")
+                            break
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(250)
+                if not clicked:
+                    save_debug_screenshot(page, output_dir)
+                    browser.close()
+                    raise RuntimeError("The ad countdown appeared, but Skip Ad did not become clickable within 90 seconds.")
 
-            # For an ad, capture() only accepts requests made after Skip Ad.
-            # For no-ad playback, the already observed request was promoted above.
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                if media:
-                    break
-                # Retry Play only after the ad check if the real player still
-                # shows its initial overlay.
+                # Some skips reveal a closeable overlay. Close it if present;
+                # Sarada's player then starts the actual video automatically.
+                close_overlay = page.locator('img[src*="close-icon-circle.png"]')
                 try:
-                    if play.count() and play.is_visible():
-                        play.click(timeout=2000)
-                except Exception:
-                    pass
-                page.wait_for_timeout(300)
+                    if close_overlay.count() and close_overlay.first.is_visible():
+                        close_overlay.first.click(timeout=4000)
+                        emit("STATUS:Closed the post-ad overlay.")
+                except Exception as exc:
+                    emit("WARNING:Could not close post-ad overlay: " + str(exc)[:160])
+            else:
+                emit("STATUS:No ad countdown appeared; checking the player source directly.")
 
-            if not media:
+            # The video element's currentSrc is the authoritative media URL.
+            # Do not select arbitrary media requests or concatenate/merge streams.
+            try:
+                page.wait_for_function(
+                    """() => {
+                      const v = document.querySelector('video.js-fluid-player, video[id^="sarada-video"]');
+                      return !!(v && (v.currentSrc || v.src || v.querySelector('source')?.src));
+                    }""",
+                    timeout=30000
+                )
+            except Exception:
                 save_debug_screenshot(page, output_dir)
                 browser.close()
-                raise RuntimeError("The ad was skipped, but no actual video stream request was detected within 60 seconds. A screenshot was saved for diagnosis.")
+                raise RuntimeError("Sarada's video element did not expose a playable source after the ad flow.")
 
-            cookies = context.cookies() if media else []
+            player = page.evaluate("""() => {
+              const v = document.querySelector('video.js-fluid-player, video[id^="sarada-video"]');
+              if (!v) return null;
+              return {
+                currentSrc: v.currentSrc || '',
+                src: v.src || '',
+                sourceSrc: v.querySelector('source')?.src || '',
+                readyState: v.readyState,
+                currentTime: v.currentTime
+              };
+            }""")
+            video_url = (player or {}).get("currentSrc") or (player or {}).get("src") or (player or {}).get("sourceSrc")
+            parsed_video = urlsplit(video_url or "")
+            if parsed_video.scheme != "https" or not parsed_video.hostname:
+                browser.close()
+                raise RuntimeError("The player exposed an invalid video source URL.")
+            emit("STATUS:Using the actual video element source: " + video_url[:450])
+            cookies = context.cookies()
             browser.close()
-            if not media:
-                raise RuntimeError("No video stream request was captured after Play and the ad check. The player may have changed or may not expose a downloadable stream.")
-            post_ad = [item for item in media if item.get("after_skip")]
-            if not post_ad:
-                raise RuntimeError("No post-ad video stream was captured; refusing to download an unverified stream.")
-            selected = post_ad[-1]
+
             output = output_dir / (base + ".mp4")
-            emit("STATUS:Downloading the captured video request with its browser session headers…")
-            browser_headers = selected.get("headers") or {}
-            fallback_headers = scoped_headers(selected["url"], args.url, cookies)
-            header_lines = []
-            for name in ("user-agent", "referer", "origin", "cookie", "accept", "accept-language"):
-                value = browser_headers.get(name)
-                if value:
-                    header_lines.append(f"{name.title()}: {value}")
-            if not any(line.lower().startswith("user-agent:") for line in header_lines):
-                header_lines.append(f"User-Agent: {UA}")
-            if not any(line.lower().startswith("referer:") for line in header_lines):
-                header_lines.append(f"Referer: {args.url}")
-            if not any(line.lower().startswith("cookie:") for line in header_lines):
-                cookie_line = next((line for line in fallback_headers.splitlines()
-                                    if line.lower().startswith("cookie:")), None)
-                if cookie_line:
-                    header_lines.append(cookie_line)
-            headers = "\r\n".join(header_lines) + "\r\n"
-            download_video(selected["url"], selected["kind"], headers, output)
+            emit("STATUS:Downloading the player's MP4 directly (no stream merging)…")
+            download_direct_file(video_url, args.url, cookies, output)
             emit("Saved:" + str(output))
             return 0
 
