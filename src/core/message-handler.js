@@ -69,8 +69,8 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
-          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"]
-          [/JavLeak\\s*[—-]\\s*choose a quality/i, "jleak"]
+          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"],
+          [/JavLeak\s*[—-]\s*choose a quality/i, "jleak"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
           const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r\n]+)\s*$/gm)];
