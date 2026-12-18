@@ -69,7 +69,8 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/XAnime\s*[—-]\s*search results/i, "xanime"],
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
-          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"]
+          [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"],
+          [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
           const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r\n]+)\s*$/gm)];
@@ -77,7 +78,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           if (chosen) text = activePrefix + "runbranch " + chosen[2].trim();
         }
         const route = routes.find(([pattern]) => pattern.test(quotedText));
-        if (route) text = activePrefix + route[1] + " reply " + selection;
+        if (route) text = route[1] === "jhd" ? activePrefix + "jhd " + selection : activePrefix + route[1] + " reply " + selection;
       }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
