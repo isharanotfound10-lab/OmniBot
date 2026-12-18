@@ -173,12 +173,26 @@ def main() -> int:
         # CDN/media requests allowed because the actual video is hosted elsewhere.
         def guard_external_navigation(route):
             request = route.request
+            value = request.url.lower()
+            # Block common VAST/ad-server endpoints regardless of whether they
+            # are loaded as XHR, fetch, script, or document requests.
+            ad_markers = (
+                "vast.php", "vast.xml", "doubleclick.net", "googlesyndication.com",
+                "googleadservices.com", "adservice.", "/adserver", "/ads/",
+                "popunder", "popunder", "clickunder",
+            )
+            if any(marker in value for marker in ad_markers):
+                emit("STATUS:Blocked ad request: " + request.url[:350])
+                route.abort("blockedbyclient")
+                return
             try:
-                if request.is_navigation_request() and request.frame.parent_frame is None:
+                # Block third-party page/frame navigations, not ordinary
+                # cross-origin media/CDN requests used by the real video.
+                if request.is_navigation_request():
                     destination = urlsplit(request.url)
                     host = (destination.hostname or "").lower()
                     if host not in HOSTS:
-                        emit("STATUS:Blocked external redirect: " + request.url[:350])
+                        emit("STATUS:Blocked external page/frame redirect: " + request.url[:350])
                         route.abort("blockedbyclient")
                         return
             except Exception:
@@ -200,6 +214,15 @@ def main() -> int:
                 # still identifies them as media requests.
                 kind = "file"
             if kind:
+                # Do not treat known ad endpoints or the player's blank
+                # placeholder as candidate video streams.
+                ad_markers = (
+                    "vast.php", "vast.xml", "doubleclick.net", "googlesyndication.com",
+                    "googleadservices.com", "adservice.", "/adserver", "/ads/",
+                    "popunder", "clickunder",
+                )
+                if any(marker in lower for marker in ad_markers):
+                    return
                 try:
                     request_headers = request.all_headers()
                 except Exception:
