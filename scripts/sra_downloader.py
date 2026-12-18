@@ -221,8 +221,32 @@ def main():
                 emit("Animation MP4 downloaded successfully.")
                 return
 
-            # Comic and picture pages are galleries: download their images and ZIP them.
-            emit("Collecting " + content_type + " images…")
+            # A picture page is a single full-resolution image, not a gallery ZIP.
+            if content_type == "pictures":
+                picture = page.locator("img.sd-single-lightbox-img").first
+                picture.wait_for(state="attached", timeout=30000)
+                picture_url = (
+                    picture.get_attribute("data-full")
+                    or picture.get_attribute("data-fallback-src")
+                    or picture.get_attribute("src")
+                    or ""
+                )
+                if picture_url.startswith("//"):
+                    picture_url = "https:" + picture_url
+                elif picture_url.startswith("/"):
+                    picture_url = "https://saradahentai.com" + picture_url
+                media = urlparse(picture_url)
+                if (
+                    media.scheme != "https"
+                    or media.hostname != "cdn.saradahentai.com"
+                    or Path(media.path).suffix.lower() not in IMAGE_SUFFIXES
+                ):
+                    raise RuntimeError("The single picture image was found, but its full-resolution URL is invalid.")
+                print("PICTURE_URL:" + picture_url, flush=True)
+                return
+
+            # Comic pages contain multiple images: download them and ZIP them.
+            emit("Collecting comic images…")
             image_urls = collect_images(page, content_type)
             if not image_urls:
                 raise RuntimeError("No gallery images were found on this " + content_type + " page.")
