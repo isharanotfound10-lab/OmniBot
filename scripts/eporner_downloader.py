@@ -29,9 +29,9 @@ def validate_page_url(value):
 
 
 def safe_title(value):
-    value = re.sub(r"\\s*[-|–—:]\\s*(?:ePorner|Eporner).*$", "", value, flags=re.I)
-    value = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', " ", value)
-    value = re.sub(r"\\s+", " ", value).strip(" .-_")
+    value = re.sub(r"\s*[-|–—:]\s*(?:ePorner|Eporner).*$", "", value, flags=re.I)
+    value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", value)
+    value = re.sub(r"\s+", " ", value).strip(" .-_")
     return value[:150] or "eporner-video"
 
 
@@ -47,11 +47,11 @@ def extract_options(page):
                 if (text && !texts.includes(text)) texts.push(text);
             }
             const label = texts
-                .filter(text => /(?:\\d{3,4}p|\\bAV1\\b|\\bH\\.?264\\b|\\d+(?:\\.\\d+)?\\s*(?:MB|GB|KB))/i.test(text))
+                .filter(text => /(?:\d{3,4}p|\bAV1\b|\bH\.?264\b|\d+(?:\.\d+)?\s*(?:MB|GB|KB))/i.test(text))
                 .sort((a, b) => a.length - b.length)[0] || texts[0] || '';
             return {
                 href: anchor.getAttribute('href') || '',
-                label: label.replace(/\\s+/g, ' ').trim(),
+                label: label.replace(/\s+/g, ' ').trim(),
                 anchorText: (anchor.innerText || anchor.textContent || '').trim(),
                 title: anchor.getAttribute('title') || ''
             };
@@ -74,16 +74,16 @@ def extract_options(page):
         label = " ".join(filter(None, [
             item.get("label", ""), item.get("anchorText", ""), item.get("title", ""), parsed.path
         ]))
-        quality_match = re.search(r"(240|360|480|720|1080)\\s*p?", label, re.I)
+        quality_match = re.search(r"(240|360|480|720|1080)\s*p?", label, re.I)
         if not quality_match:
             quality_match = re.search(r"/(240|360|480|720|1080)(?:/|$)", parsed.path, re.I)
         if not quality_match:
             continue
 
-        codec_match = re.search(r"\\b(AV1|H\\.?264|x264)\\b", label, re.I)
+        codec_match = re.search(r"\b(AV1|H\.?264|x264)\b", label, re.I)
         codec = "AV1" if codec_match and codec_match.group(1).upper() == "AV1" else "h264"
-        size_match = re.search(r"(\\d+(?:\\.\\d+)?\\s*(?:GB|MB|KB))", label, re.I)
-        size = re.sub(r"\\s+", " ", size_match.group(1)).upper() if size_match else "Size unknown"
+        size_match = re.search(r"(\d+(?:\.\d+)?\s*(?:GB|MB|KB))", label, re.I)
+        size = re.sub(r"\s+", " ", size_match.group(1)).upper() if size_match else "Size unknown"
 
         results.append({
             "url": target,
