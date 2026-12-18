@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/sra_downloader.py", import.meta.url));
-const extractUrl = input => (input.match(/https?:\\/\\/[^\\s<>\\]]+/i)?.[0] || "").replace(/[),.]+$/, "");
+const extractUrl = input => (input.match(/https?:\/\/[^\s<>]+/i)?.[0] || "").replace(/[),.]+$/, "");
 const active = new Set();
 const MAX_UPLOAD_BYTES = 2_000_000_000;
 
@@ -19,7 +19,7 @@ export default {
 
     let parsed;
     try { parsed = new URL(url); } catch { return reply("❌ Please provide a valid SaradaHentai URL."); }
-    if (parsed.protocol !== "https:" || !["saradahentai.com", "www.sarad hentai.com".replace(" ", "")].includes(parsed.hostname) || parsed.pathname === "/") {
+    if (parsed.protocol !== "https:" || !["saradahentai.com", "www.saradahentai.com"].includes(parsed.hostname) || parsed.pathname === "/") {
       return reply("❌ Only HTTPS SaradaHentai content-page URLs are supported.");
     }
 
@@ -54,8 +54,8 @@ export default {
         });
       });
 
-      const videoPath = output.split(/\\r?\\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
-      const zipPath = output.split(/\\r?\\n/).find(line => line.startsWith("ZIP:"))?.slice(4).trim();
+      const videoPath = output.split(/\r?\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
+      const zipPath = output.split(/\r?\n/).find(line => line.startsWith("ZIP:"))?.slice(4).trim();
       const resultPath = videoPath || zipPath;
       if (!resultPath) throw new Error("Downloader completed without returning an MP4 or ZIP.");
 
@@ -80,11 +80,11 @@ export default {
       if (isVideo) {
         await update("✅ Animation sent: " + filename);
       } else {
-        const done = output.split(/\\r?\\n/).find(line => line.startsWith("DONE:"));
+        const done = output.split(/\r?\n/).find(line => line.startsWith("DONE:"));
         await update("✅ Gallery ZIP sent." + (done ? " " + done.slice(5) + " images." : ""));
       }
     } catch (error) {
-      await update("❌ Download failed.\\n" + String(error.message || error).slice(0, 850));
+      await update("❌ Download failed.\n" + String(error.message || error).slice(0, 850));
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(chat);
