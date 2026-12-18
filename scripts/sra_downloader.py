@@ -171,31 +171,27 @@ def main():
             # element (.sd-card-cat). Detect the actual page payload first:
             # animation player, single-picture lightbox image, or comic gallery.
             page.wait_for_timeout(1500)
-            structure = page.evaluate("""() => {
-                const categoryLinks = Array.from(document.querySelectorAll(
-                    'a[href*="/category/"], a[href*="/animation/"], a[href*="/comic/"], a[href*="/pictures/"]'
-                )).map(a => a.getAttribute('href') || '').join(' ').toLowerCase();
-                return {
-                    hasVideo: !!document.querySelector('video[id^="sarada-video-"] source[src], video source[src*=".mp4"]'),
-                    hasPicture: !!document.querySelector('img.sd-single-lightbox-img'),
-                    hasComicGallery: !!document.querySelector('.sd-gallery-all, .sd-gallery-all-item'),
-                    categoryLinks
-                };
-            }""")
-            category_text = structure["categoryLinks"]
-            if structure["hasVideo"] or "/animation/" in category_text:
-                content_type = "animation"
-            elif structure["hasPicture"] or "/pictures/" in category_text:
+            structure = page.evaluate("""() => ({
+                // Match the same player selector used below. Do not classify
+                // a page as animation merely because an unrelated video exists.
+                hasVideo: !!document.querySelector('video[id^="sarada-video-"] source[src]'),
+                hasPicture: !!document.querySelector('img.sd-single-lightbox-img'),
+                hasComicGallery: !!document.querySelector('.sd-gallery-all .sd-gallery-all-item img, .sd-gallery-all-item img')
+            })""")
+            # Prefer the page-specific image structures. Some pages contain
+            # shared category/navigation links that are not their own type.
+            if structure["hasPicture"]:
                 content_type = "pictures"
-            elif structure["hasComicGallery"] or "/comic/" in category_text:
+            elif structure["hasComicGallery"]:
                 content_type = "comic"
+            elif structure["hasVideo"]:
+                content_type = "animation"
             else:
                 raise RuntimeError(
-                    "Could not identify this Sarada page. "
+                    "Could not identify this Sarada page from its content elements. "
                     f"Detected video={structure['hasVideo']}, "
                     f"picture={structure['hasPicture']}, "
-                    f"comic_gallery={structure['hasComicGallery']}, "
-                    f"category_links={category_text[:300]!r}."
+                    f"comic_gallery={structure['hasComicGallery']}."
                 )
 
             data = page.evaluate("""() => {
