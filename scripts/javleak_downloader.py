@@ -131,9 +131,9 @@ def discover(page_url, selected_quality=None):
             page.wait_for_timeout(1200)
 
             # The blue download SVG is inside the player overlay's outbound anchor.
-            outbound = page.locator('a:has(svg path[fill="#1db0ef"]), a:has(svg path[fill="#1DB0EF"])').first
+            outbound = page.locator('a:has(svg path[fill="#1db0ef"]), a:has(svg path[fill="#1DB0EF"]), a:has(svg path[style*="1db0ef"])').first
             if not outbound.count():
-                outbound = page.locator('svg path[fill="#1db0ef"], svg path[fill="#1DB0EF"]').first.locator("xpath=ancestor::a[1]")
+                outbound = page.locator('svg path[fill="#1db0ef"], svg path[fill="#1DB0EF"], svg path[style*="1db0ef"]').first.locator("xpath=ancestor::a[1]")
             if outbound.count():
                 before = page.url
                 try:
@@ -187,7 +187,7 @@ def discover(page_url, selected_quality=None):
                     pass
                 page.wait_for_timeout(1200)
                 # Do not solve or work around an actual Google challenge.
-                challenge = page.locator('iframe[src*="recaptcha"], iframe[title*="recaptcha" i]').count()
+                challenge = page.locator('iframe[src*="recaptcha/api2/bframe"], iframe[src*="recaptcha/enterprise/bframe"], iframe[title*="challenge" i]').count()
                 if challenge:
                     browser.close()
                     raise RuntimeError("The download host presented a reCAPTCHA challenge. OmniBot will not solve or bypass it; complete the challenge manually in a browser.")
