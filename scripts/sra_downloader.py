@@ -251,7 +251,7 @@ def main():
                                     break
 
                                 content_range = response.headers.get("Content-Range", "")
-                                match = re.match(r"bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", content_range, re.I)
+                                match = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", content_range, re.I)
                                 if not match:
                                     raise RuntimeError(
                                         "CDN returned HTTP 206 without a valid Content-Range header."
