@@ -30,10 +30,13 @@ def extract_results(page):
             const title = (anchor.innerText || anchor.textContent || '').trim();
             const durationNode = card.querySelector('.mbtim');
             const duration = (durationNode?.innerText || durationNode?.textContent || '').trim();
-            let url;
-            try { url = new URL(anchor.getAttribute('href'), location.href).href; }
+            let parsed;
+            try { parsed = new URL(anchor.getAttribute('href'), location.href); }
             catch { continue; }
-            if (!title || !/^https:\\/\\/(?:www\\.)?eporner\\.com\\//i.test(url) || seen.has(url)) continue;
+            if (parsed.protocol !== 'https:' ||
+                !['eporner.com', 'www.eporner.com'].includes(parsed.hostname)) continue;
+            const url = parsed.href;
+            if (!title || seen.has(url)) continue;
             seen.add(url);
             results.push({ title, duration, url });
         }
