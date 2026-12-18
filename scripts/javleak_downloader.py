@@ -139,7 +139,7 @@ def discover(page_url, selected_quality=None):
 
         # Watch Movie is the only supported JavLeak player route.
         # Player 2 and its external download-host flow are intentionally ignored.
-        # Route 2: Watch Movie Video.js player with its quality menu.
+        # Read the Watch Movie Video.js quality menu.
         watch = page.locator('li a[href="#div2"]').first
         if not watch.count():
             browser.close()
