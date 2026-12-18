@@ -108,6 +108,9 @@ def collect_images(page) -> list[str]:
         try { found.push(new URL(value, location.href).href); } catch {}
       };
       for (const img of document.images) {
+        const width = Math.max(img.naturalWidth || 0, img.width || 0);
+        const height = Math.max(img.naturalHeight || 0, img.height || 0);
+        if (width < 180 || height < 180) continue;
         add(img.currentSrc); add(img.src);
         add(img.getAttribute('data-src')); add(img.getAttribute('data-lazy-src'));
         add(img.getAttribute('data-original'));
