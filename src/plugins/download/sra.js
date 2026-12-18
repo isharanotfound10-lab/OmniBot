@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("../../../scripts/sra_downloader.py", import.meta.url));
-const extractUrl = input => (input.match(/https?:\\/\\/[^\\s<>\\]]+/i)?.[0] || "").replace(/[),.]+$/, "");
+const extractUrl = input => (input.trim().split(" ").find(part => part.startsWith("https://")) || "").replace(/[),.]+$/, "");
 const active = new Set();
 
 export default {
@@ -38,7 +38,7 @@ export default {
         child.stdout.on("data", chunk => {
           stdout += chunk;
           pending += chunk.toString();
-          const lines = pending.split(/[\\r\\n]+/);
+          const lines = pending.split("\n");
           pending = lines.pop() || "";
           for (const line of lines) if (line.startsWith("STATUS:")) update("⏳ " + line.slice(7));
         });
@@ -46,7 +46,7 @@ export default {
         child.on("error", reject);
         child.on("close", code => code === 0 ? resolve(stdout) : reject(new Error((stderr || stdout || "SaradaHentai downloader failed").trim().slice(-1000))));
       }).then(async output => {
-        const resultPath = output.split(/\\r?\\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
+        const resultPath = output.split("\n").find(line => line.startsWith("RESULT:"))?.slice(7).trim();
         if (!resultPath) throw new Error("Downloader completed without returning a file.");
         const resolved = path.resolve(resultPath);
         if (!resolved.startsWith(path.resolve(workDir) + path.sep)) throw new Error("Invalid downloader output path.");
@@ -63,7 +63,7 @@ export default {
         await update("✅ Video sent: " + path.basename(resolved));
       });
     } catch (error) {
-      await update("❌ SaradaHentai download failed.\\n" + String(error.message || error).slice(0, 850));
+      await update("❌ SaradaHentai download failed.\n" + String(error.message || error).slice(0, 850));
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(chat);
