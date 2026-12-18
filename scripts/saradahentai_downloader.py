@@ -21,12 +21,31 @@ from playwright.sync_api import sync_playwright
 import requests
 
 HOSTS = {"saradahentai.com", "www.saradahentai.com"}
+DEBUG_PAGE = None
+DEBUG_DIR = None
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
 def emit(value: str) -> None:
     print(value, flush=True)
+
+
+def save_debug_screenshot(page=None, output_dir=None) -> str | None:
+    """Save the most recent visible browser state for diagnosing failures."""
+    target_page = page or DEBUG_PAGE
+    target_dir = Path(output_dir or DEBUG_DIR or ".")
+    if target_page is None:
+        return None
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / "saradahentai-debug.png"
+        target_page.screenshot(path=str(target), full_page=False, timeout=10000)
+        emit("SCREENSHOT:" + str(target))
+        return str(target)
+    except Exception as exc:
+        emit("WARNING:Could not save debug screenshot: " + str(exc)[:250])
+        return None
 
 
 def clean_name(value: str, fallback: str = "saradahentai-download") -> str:
@@ -140,6 +159,8 @@ def main() -> int:
     validate_url(args.url)
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    global DEBUG_PAGE, DEBUG_DIR
+    DEBUG_DIR = output_dir
 
     media = []
     pages = []
@@ -155,7 +176,9 @@ def main() -> int:
                 kind = "hls"
             elif ".mpd" in lower:
                 kind = "dash"
-            elif request.resource_type == "media" and re.search(r"\.(mp4|webm)(?:[?#]|$)", lower):
+            elif request.resource_type == "media" and not re.search(r"/blank\.mp4(?:[?#]|$)", lower):
+                # Some Sarada video URLs have no .mp4/.webm suffix; Chromium
+                # still identifies them as media requests.
                 kind = "file"
             # Never retain a stream until the ad has explicitly been skipped.
             # The first media request is commonly the advertisement itself.
@@ -172,6 +195,7 @@ def main() -> int:
         context.on("request", capture)
         page = context.new_page()
         pages.append(page)
+        DEBUG_PAGE = page
         emit("STATUS:Opening SaradaHentai page…")
         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
         page.set_default_timeout(6000)
@@ -241,8 +265,13 @@ def main() -> int:
                 page.wait_for_timeout(250)
 
             if not skipped:
+                save_debug_screenshot(page, output_dir)
+                # Include a compact network trace so the workflow log shows what
+                # the player requested even when its skip control is absent.
+                for item in media[-12:]:
+                    emit("DEBUG_MEDIA:" + item["kind"] + " " + item["url"][:500])
                 browser.close()
-                raise RuntimeError("The advertisement's Skip Ad control did not appear within 60 seconds. No ad stream was downloaded; please try again.")
+                raise RuntimeError("The advertisement's Skip Ad control did not appear within 60 seconds. Screenshot and media-request diagnostics were saved.")
 
             # Only post-skip media requests are accepted by capture().
             deadline = time.monotonic() + 60
@@ -259,8 +288,9 @@ def main() -> int:
                 page.wait_for_timeout(300)
 
             if not media:
+                save_debug_screenshot(page, output_dir)
                 browser.close()
-                raise RuntimeError("The ad was skipped, but no actual video stream request was detected within 60 seconds.")
+                raise RuntimeError("The ad was skipped, but no actual video stream request was detected within 60 seconds. A screenshot was saved for diagnosis.")
 
             cookies = context.cookies() if media else []
             browser.close()
@@ -354,5 +384,7 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
+        # Best-effort final capture for any unexpected browser-side failure.
+        save_debug_screenshot()
         emit("ERROR:" + str(exc))
         raise SystemExit(1)
