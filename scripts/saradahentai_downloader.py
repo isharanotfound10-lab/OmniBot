@@ -157,16 +157,18 @@ def main() -> int:
                 kind = "dash"
             elif request.resource_type == "media" and re.search(r"\.(mp4|webm)(?:[?#]|$)", lower):
                 kind = "file"
-            if kind and not any(item["url"] == value for item in media):
+            # Never retain a stream until the ad has explicitly been skipped.
+            # The first media request is commonly the advertisement itself.
+            if kind and ad_skipped[0] and not any(item["url"] == value for item in media):
                 try:
                     request_headers = request.all_headers()
                 except Exception:
                     request_headers = {}
                 media.append({
                     "url": value, "kind": kind, "headers": request_headers,
-                    "captured_at": time.monotonic(), "after_skip": ad_skipped[0],
+                    "captured_at": time.monotonic(), "after_skip": True,
                 })
-                emit("STATUS:Detected video stream (" + kind + ").")
+                emit("STATUS:Detected post-ad video stream (" + kind + ").")
         context.on("request", capture)
         page = context.new_page()
         pages.append(page)
@@ -204,66 +206,70 @@ def main() -> int:
         emit("STATUS:Detected " + content_type.upper() + ": " + base)
 
         if content_type == "video":
-            # Click Play, then allow the ad UI three seconds to expose Skip Ad.
+            # Start playback once. The first stream may be an advert, so do not
+            # capture any media until the visible Skip Ad control is clicked.
             play = page.locator(".fluid_initial_play").first
             try:
                 if play.count() and play.is_visible():
                     play.click(timeout=5000)
-                    emit("STATUS:Started the player; checking for an advertisement…")
+                    emit("STATUS:Started the player; waiting for the advertisement skip control…")
             except Exception:
                 pass
 
             skip = page.locator(".skip_button .js-skipHref").first
-            skip_deadline = time.monotonic() + 3.0
+            skip_deadline = time.monotonic() + 60
+            skipped = False
             while time.monotonic() < skip_deadline:
                 try:
-                    if skip.count() and skip.is_visible():
-                        skip.click(timeout=3000)
-                        ad_skipped[0] = True
-                        media.clear()  # discard an advert stream captured before skipping
-                        emit("STATUS:Skipped the advertisement; starting the actual video…")
-                        page.wait_for_timeout(700)
-                        play = page.locator(".fluid_initial_play").first
-                        try:
-                            if play.count() and play.is_visible():
-                                play.click(timeout=3000)
-                        except Exception:
-                            pass
-                        break
-                except Exception:
-                    pass
-                page.wait_for_timeout(200)
-
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
-                try:
-                    if not ad_skipped[0] and skip.count() and skip.is_visible():
-                        skip.click(timeout=3000)
+                    if skip.count() and skip.is_visible() and skip.is_enabled():
+                        skip.click(timeout=5000)
                         ad_skipped[0] = True
                         media.clear()
-                        emit("STATUS:Skipped the advertisement; starting the actual video…")
-                        page.wait_for_timeout(700)
+                        skipped = True
+                        emit("STATUS:Advertisement skipped. Waiting for the actual video stream…")
+                        page.wait_for_timeout(900)
+                        # Some player skins require a second Play click after the ad closes.
                         play = page.locator(".fluid_initial_play").first
                         try:
                             if play.count() and play.is_visible():
                                 play.click(timeout=3000)
                         except Exception:
                             pass
-                        continue
+                        break
                 except Exception:
                     pass
-                if media:
-                    post_ad = [item for item in media if item.get("after_skip")]
-                    if post_ad or not ad_skipped[0]:
-                        break
                 page.wait_for_timeout(250)
+
+            if not skipped:
+                browser.close()
+                raise RuntimeError("The advertisement's Skip Ad control did not appear within 60 seconds. No ad stream was downloaded; please try again.")
+
+            # Only post-skip media requests are accepted by capture().
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if media:
+                    break
+                # Retry Play only after the ad has been skipped and the real player
+                # is still showing its initial overlay.
+                try:
+                    if play.count() and play.is_visible():
+                        play.click(timeout=2000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(300)
+
+            if not media:
+                browser.close()
+                raise RuntimeError("The ad was skipped, but no actual video stream request was detected within 60 seconds.")
 
             cookies = context.cookies() if media else []
             browser.close()
             if not media:
                 raise RuntimeError("No video stream request was captured after Play and the ad check. The player may have changed or may not expose a downloadable stream.")
             post_ad = [item for item in media if item.get("after_skip")]
-            selected = post_ad[-1] if post_ad else media[-1]
+            if not post_ad:
+                raise RuntimeError("No post-ad video stream was captured; refusing to download an unverified stream.")
+            selected = post_ad[-1]
             output = output_dir / (base + ".mp4")
             emit("STATUS:Downloading the captured video request with its browser session headers…")
             browser_headers = selected.get("headers") or {}
