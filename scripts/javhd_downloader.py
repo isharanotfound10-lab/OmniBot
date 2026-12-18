@@ -14,7 +14,7 @@ def main():
   try:
    emit("Opening JavHD video page…");page.goto(a.url,wait_until="domcontentloaded",timeout=60000)
    video_title=page.evaluate("""() => (document.querySelector('meta[property="og:title"]')?.content || document.querySelector('h1')?.innerText || document.title || '').trim()""")
-   video_title=re.sub(r"\\s*[-|–—]\\s*JavHD.*$","",video_title,flags=re.I).strip()
+   video_title=re.sub(r"\s*[-|–—]\s*JavHD.*$","",video_title,flags=re.I).strip()
    page.locator("#download").click()
    ext=page.locator("a.external-download-link").first;ext.wait_for(state="visible",timeout=20000);target=urljoin(page.url,ext.get_attribute("href") or "")
    if urlparse(target).hostname not in ("mycloudz.cc","www.mycloudz.cc"): raise RuntimeError("Unexpected external download host.")
@@ -33,8 +33,8 @@ def main():
    link=page.locator('a.btn.submit-btn[href*="acek-cdn.com"],a.btn.submit-btn:has-text("Direct Download Link")').first;link.wait_for(state="visible",timeout=30000)
    href=link.get_attribute("href")
    if not href or urlparse(href).scheme!="https": raise RuntimeError("Direct Download Link was not available.")
-   filename=re.sub(r'[\\\\/:*?"<>|\\x00-\\x1f]','_',video_title).strip(" .") or "javhd-video"
-   if not re.search(r"\\.(mp4|mkv|webm|mov|avi)$",filename,re.I): filename += ".mp4"
+   filename=re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',video_title).strip(" .") or "javhd-video"
+   if not re.search(r"\.(mp4|mkv|webm|mov|avi)$",filename,re.I): filename += ".mp4"
    print("RESULT:"+json.dumps({"url":urljoin(page.url,href),"filename":filename[:170],"quality":opts[a.index]["title"]}),flush=True)
   finally:c.close();b.close()
 if __name__=="__main__":
