@@ -115,8 +115,10 @@ export default {
     if(!data.results?.length){await edit(sock,chat,status?.key,"❌ No matching JAVHD videos found.");return;}
     const image=await readFile(screenshot);
     await sock.sendMessage(chat,{image,caption:"JAVHD search thumbnails"});
-    await edit(sock,chat,status?.key,searchMenu(data));
-    storeSession(pending,fallback,status?.key,{mode:"search",results:data.results,promptKey:status?.key,createdAt:Date.now()});
+    await edit(sock,chat,status?.key,"✅ Screenshot uploaded.");
+    const resultsMessage=await sock.sendMessage(chat,{text:searchMenu(data)});
+    const promptKey=resultsMessage?.key||status?.key;
+    storeSession(pending,fallback,promptKey,{mode:"search",results:data.results,promptKey,createdAt:Date.now()});
    }catch(e){await edit(sock,chat,status?.key,"❌ JAVHD search failed.\n"+String(e.message||e).slice(0,700));}
    finally{await rm(work,{recursive:true,force:true});active.delete(fallback);}
    return;
