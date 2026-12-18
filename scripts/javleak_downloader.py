@@ -98,6 +98,15 @@ def discover(page_url, selected_quality=None):
             pages.append(p)
             p.on("popup", attach)
 
+    def frame_with(active_page, selector):
+        for frame in reversed(active_page.frames):
+            try:
+                if frame.locator(selector).count():
+                    return frame
+            except Exception:
+                continue
+        return active_page.main_frame
+
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(user_agent=user_agent, viewport={"width": 1365, "height": 900})
@@ -116,7 +125,8 @@ def discover(page_url, selected_quality=None):
             emit_status("Selecting Player 2…")
             player2.click(timeout=10000)
             page.wait_for_timeout(700)
-            overlay = page.locator('div[style*="position:fixed"][style*="z-index:2147483647"]').first
+            overlay_frame = frame_with(page, 'div[style*="position:fixed"][style*="z-index:2147483647"]')
+            overlay = overlay_frame.locator('div[style*="position:fixed"][style*="z-index:2147483647"]').first
             if overlay.count():
                 try:
                     overlay.click(timeout=4000)
@@ -125,15 +135,17 @@ def discover(page_url, selected_quality=None):
             else:
                 # A transparent player surface may be inserted with equivalent inline styles.
                 try:
-                    page.locator('div[style*="position:fixed"][style*="cursor:pointer"]').first.click(timeout=2500)
+                    frame_with(page, 'div[style*="position:fixed"][style*="cursor:pointer"]').locator('div[style*="position:fixed"][style*="cursor:pointer"]').first.click(timeout=2500)
                 except Exception:
                     pass
             page.wait_for_timeout(1200)
 
             # The blue download SVG is inside the player overlay's outbound anchor.
-            outbound = page.locator('a:has(svg path[fill="#1db0ef"]), a:has(svg path[fill="#1DB0EF"]), a:has(svg path[style*="1db0ef"])').first
+            icon_selector = 'a:has(svg path[fill="#1db0ef"]), a:has(svg path[fill="#1DB0EF"]), a:has(svg path[style*="1db0ef"])'
+            icon_frame = frame_with(page, icon_selector)
+            outbound = icon_frame.locator(icon_selector).first
             if not outbound.count():
-                outbound = page.locator('svg path[fill="#1db0ef"], svg path[fill="#1DB0EF"], svg path[style*="1db0ef"]').first.locator("xpath=ancestor::a[1]")
+                outbound = icon_frame.locator('svg path[fill="#1db0ef"], svg path[fill="#1DB0EF"], svg path[style*="1db0ef"]').first.locator("xpath=ancestor::a[1]")
             if outbound.count():
                 before = page.url
                 try:
@@ -215,10 +227,11 @@ def discover(page_url, selected_quality=None):
         if watch.count():
             watch.click(timeout=10000)
             page.wait_for_timeout(500)
-        quality_button = page.locator("button.vjs-title-strip__badge[data-role='quality']").first
+        player_frame = frame_with(page, "button.vjs-title-strip__badge[data-role='quality']")
+        quality_button = player_frame.locator("button.vjs-title-strip__badge[data-role='quality']").first
         if quality_button.count():
             quality_button.click(timeout=5000)
-            menu_items = page.locator(".vjs-qbadge-menu__item")
+            menu_items = player_frame.locator(".vjs-qbadge-menu__item")
             options = []
             for item in menu_items.all():
                 label = re.sub(r"\s+", " ", item.locator(".vjs-qbadge-menu__label").inner_text()).strip()
@@ -232,10 +245,10 @@ def discover(page_url, selected_quality=None):
             if not chosen:
                 browser.close()
                 raise RuntimeError("Selected player quality is no longer available.")
-            item = page.locator(".vjs-qbadge-menu__item").filter(has=page.locator(".vjs-qbadge-menu__label", has_text=re.compile("^" + re.escape(chosen["label"]) + "$", re.I))).first
+            item = player_frame.locator(".vjs-qbadge-menu__item").filter(has_text=re.compile("^" + re.escape(chosen["label"]) + "$", re.I)).first
             item.click(timeout=5000)
             page.wait_for_timeout(400)
-            play = page.locator("button.vjs-big-play-button").first
+            play = player_frame.locator("button.vjs-big-play-button").first
             if play.count() and play.is_visible():
                 play.click(timeout=5000)
             emit_status("Starting " + chosen["label"] + " playback and capturing its media stream…")
