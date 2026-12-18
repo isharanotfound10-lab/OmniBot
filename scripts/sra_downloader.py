@@ -25,12 +25,31 @@ def safe_name(value):
     return value[:170] or "sarada-download"
 
 
-def collect_images(page):
+def collect_images(page, content_type):
     # Scroll the complete gallery so lazy-loaded image URLs become available.
     for _ in range(24):
         page.evaluate("window.scrollBy(0, Math.max(650, window.innerHeight * 0.8))")
         page.wait_for_timeout(300)
     page.evaluate("window.scrollTo(0, 0)")
+    if content_type == "comic":
+        values = page.locator(".sd-gallery-all .sd-gallery-all-item img").evaluate_all(
+            """images => images.map(img =>
+                img.currentSrc ||
+                img.getAttribute('src') ||
+                img.getAttribute('data-src') ||
+                img.getAttribute('data-lazy-src') ||
+                ''
+            ).filter(Boolean)"""
+        )
+        result = []
+        for value in values:
+            parsed = urlsplit(value)
+            if parsed.scheme in ("http", "https") and value not in result:
+                result.append(value)
+        if not result:
+            raise RuntimeError("No images were found inside .sd-gallery-all on this comic page.")
+        return result
+
     values = page.evaluate(r"""() => {
       const found = [];
       const add = value => {
@@ -204,7 +223,7 @@ def main():
 
             # Comic and picture pages are galleries: download their images and ZIP them.
             emit("Collecting " + content_type + " images…")
-            image_urls = collect_images(page)
+            image_urls = collect_images(page, content_type)
             if not image_urls:
                 raise RuntimeError("No gallery images were found on this " + content_type + " page.")
             cookies = context.cookies()
