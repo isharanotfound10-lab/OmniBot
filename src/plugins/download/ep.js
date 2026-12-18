@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const resolver = fileURLToPath(new URL("../../../scripts/eporner_downloader.py", import.meta.url));
+const searcher = fileURLToPath(new URL("../../../scripts/eporner_search.py", import.meta.url));
 const downloader = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
@@ -66,6 +67,41 @@ function run(script, args, onStatus) {
   });
 }
 
+
+function runSearch(query, screenshotPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [searcher, query, "--screenshot", screenshotPath], {
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error((stderr || "Eporner search failed").trim().slice(-1000)));
+      try { resolve(JSON.parse(stdout)); }
+      catch { reject(new Error("Eporner search returned invalid JSON.")); }
+    });
+  });
+}
+
+function makeSearchMenu(results) {
+  const lines = [
+    "🔎 EPORNER — search results",
+    "",
+    ...results.map((item, index) =>
+      (index + 1) + ". " + item.title + (item.duration ? " (" + item.duration + ")" : "")
+    ),
+    "",
+    "Reply to this message with a number to download that video.",
+    "Selection expires in 20 minutes."
+  ];
+  const output = lines.join("\n");
+  if (output.length > 64000) throw new Error("Eporner search results exceed WhatsApp's message limit.");
+  return output;
+}
+
 async function editStatus(sock, chat, key, text) {
   if (!key) return;
   try { await sock.sendMessage(chat, { text, edit: key }); } catch {}
@@ -94,7 +130,7 @@ export default {
   name: "ep",
   aliases: [],
   category: "download",
-  description: "Download an Eporner video after selecting its resolution and codec",
+  description: "Search Eporner or download a video-page link",
   async execute(context) {
     const { args, reply, sock, chat, config, msg } = context;
     const fallbackKey = keyFor(context);
@@ -107,10 +143,19 @@ export default {
         pending.delete(stateKey);
         return reply("⌛ Eporner selection expired. Send the video link again.");
       }
-      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a number from the Eporner download menu.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a number from the Eporner menu.");
       const index = Number(answer) - 1;
+      if (current.mode === "search") {
+        if (index < 0 || index >= current.results.length) {
+          return reply("❌ Choose a search result from 1 to " + current.results.length + ".");
+        }
+        const selected = current.results[index];
+        const plugin = context.plugins?.find(item => item.name === "ep");
+        if (!plugin) return reply("❌ The existing Eporner downloader plugin is not loaded.");
+        return plugin.execute({ ...context, args: [selected.url], command: "ep" });
+      }
       if (index < 0 || index >= current.options.length) {
-        return reply("❌ Choose an option from 1 to " + current.options.length + ".");
+        return reply("❌ Choose a download option from 1 to " + current.options.length + ".");
       }
       if (active.has(fallbackKey)) return reply("⏳ Your Eporner download is already running.");
 
@@ -166,6 +211,50 @@ export default {
 
     const input = args.join(" ").trim();
     const url = extractUrl(input);
+
+    if (!url && input) {
+      if (active.has(fallbackKey)) return reply("⏳ Your Eporner search or download is already running.");
+      active.add(fallbackKey);
+      const workDir = await mkdtemp(path.join(config.tempDir, "eporner-search-"));
+      const status = await reply("🔎 Searching Eporner for: " + input);
+      try {
+        const screenshotPath = path.join(workDir, "eporner-results.png");
+        const data = await runSearch(input, screenshotPath);
+        if (!data.screenshot || !Array.isArray(data.results)) {
+          throw new Error("Eporner search did not return a screenshot and result list.");
+        }
+
+        const screenshot = await readFile(data.screenshot);
+        const imageMessage = await sock.sendMessage(chat, {
+          image: screenshot,
+          caption: "🔎 EPORNER — search results screenshot. Reply to the numbered results message with a number."
+        });
+        if (!data.results.length) {
+          await editStatus(sock, chat, status?.key, "❌ No Eporner videos were found for: " + input);
+          return;
+        }
+
+        const prompt = await reply(makeSearchMenu(data.results));
+        const state = {
+          mode: "search",
+          query: input,
+          results: data.results,
+          promptKey: prompt?.key,
+          createdAt: Date.now()
+        };
+        storeSession(pending, fallbackKey, prompt?.key, state);
+        if (imageMessage?.key?.id) pending.set(fallbackKey + ":" + imageMessage.key.id, state);
+        await editStatus(sock, chat, status?.key, "✅ Eporner search results sent.");
+      } catch (error) {
+        await editStatus(sock, chat, status?.key,
+          "❌ Eporner search failed.\n" + String(error.message || error).slice(0, 850));
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+        active.delete(fallbackKey);
+      }
+      return;
+    }
+
     let parsed;
     try { parsed = new URL(url); }
     catch { return reply("ℹ️ Usage: .ep <Eporner video URL>"); }

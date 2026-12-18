@@ -71,7 +71,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
           [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"],
           [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"],
-          [/EPORNER\s*[—-]\s*choose a download/i, "ep"]
+          [/EPORNER\s*[—-]\s*(?:search results|choose a download)/i, "ep"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
           const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r\n]+)\s*$/gm)];
