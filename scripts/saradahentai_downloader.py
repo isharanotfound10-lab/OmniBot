@@ -126,7 +126,7 @@ def collect_images(page) -> list[str]:
     filtered = []
     for value in values:
         parsed = urlsplit(value)
-        if parsed.scheme in ("http", "https") and re.search(r"\.(?:jpe?g|png|webp|gif)(?:[?#]|$)", value, re.I):
+        if parsed.scheme in ("http", "https"):
             if value not in filtered:
                 filtered.append(value)
     return filtered
