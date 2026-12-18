@@ -78,7 +78,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           if (chosen) text = activePrefix + "runbranch " + chosen[2].trim();
         }
         const route = routes.find(([pattern]) => pattern.test(quotedText));
-        if (route) text = activePrefix + route[1] + " reply " + selection;
+        if (route) text = route[1] === "jhd" ? activePrefix + "jhd " + selection : activePrefix + route[1] + " reply " + selection;
       }
       if (!text.startsWith(activePrefix)) continue;
       if (!owner && settings.blocked?.includes(sender)) continue;
