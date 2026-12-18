@@ -172,161 +172,52 @@ def main():
             emit("Detected " + content_type.upper() + ": " + base)
 
             if content_type == "animation":
-                # Player markup varies; observe actual browser media requests and
-                # inspect every frame/video element instead of assuming one selector.
-                emit("Discovering the animation player source…")
-                media_requests = []
-                media_responses = []
+                # Sarada animation pages expose the direct MP4 in this exact
+                # player structure:
+                # <video id="sarada-video-..." class="js-fluid-player">
+                #   <source src="https://cdn.saradahentai.com/...mp4" type="video/mp4">
+                emit("Finding the direct MP4 in the Sarada video element…")
+                video_source = page.locator('video[id^="sarada-video-"] > source[src]').first
+                video_source.wait_for(state="attached", timeout=30000)
+                video_url = video_source.get_attribute("src") or ""
+                if video_url.startswith("//"):
+                    video_url = "https:" + video_url
+                elif video_url.startswith("/"):
+                    video_url = "https://saradahentai.com" + video_url
 
-                def looks_like_video(url):
-                    parsed_media = urlparse(url)
-                    return (
-                        parsed_media.scheme == "https"
-                        and parsed_media.hostname
-                        and parsed_media.hostname.lower().endswith("saradahentai.com")
-                        and (
-                            parsed_media.path.lower().endswith(".mp4")
-                            or "video" in parsed_media.path.lower()
-                        )
-                    )
-
-                def remember_request(request):
-                    if looks_like_video(request.url):
-                        try:
-                            media_requests.append({
-                                "url": request.url,
-                                "headers": request.all_headers(),
-                            })
-                        except Exception:
-                            media_requests.append({"url": request.url, "headers": {}})
-
-                def remember_response(response):
-                    content_type = response.headers.get("content-type", "").lower()
-                    if looks_like_video(response.url) or content_type.startswith("video/"):
-                        media_responses.append({
-                            "url": response.url,
-                            "status": response.status,
-                            "content_type": content_type,
-                        })
-
-                page.on("request", remember_request)
-                page.on("response", remember_response)
-
-                def inspect_frames():
-                    found = []
-                    for frame in page.frames:
-                        try:
-                            items = frame.evaluate("""() => {
-                                const out = [];
-                                const add = value => {
-                                    if (value && typeof value === 'string') out.push(value);
-                                };
-                                for (const v of document.querySelectorAll('video')) {
-                                    add(v.currentSrc); add(v.src); add(v.getAttribute('src'));
-                                    for (const s of v.querySelectorAll('source')) {
-                                        add(s.src); add(s.getAttribute('src'));
-                                        add(s.getAttribute('data-src'));
-                                    }
-                                    for (const attr of v.attributes) {
-                                        if (/src|url|file/i.test(attr.name)) add(attr.value);
-                                    }
-                                }
-                                for (const s of document.querySelectorAll('source[src], video[src], [data-src], [data-video], [data-file]')) {
-                                    for (const attr of ['src','data-src','data-video','data-file']) {
-                                        add(s.getAttribute(attr));
-                                    }
-                                }
-                                return out;
-                            }""")
-                            for item in items:
-                                if isinstance(item, str):
-                                    absolute = frame.evaluate("(u) => new URL(u, location.href).href", item)
-                                    if looks_like_video(absolute) and absolute not in found:
-                                        found.append(absolute)
-                        except Exception:
-                            continue
-                    return found
-
-                # Wait for delayed player scripts, then trigger all visible video
-                # elements (muted) so the browser itself requests the media.
-                page.wait_for_timeout(2500)
-                candidate_urls = inspect_frames()
-                try:
-                    for frame in page.frames:
-                        try:
-                            frame.evaluate("""() => {
-                                for (const v of document.querySelectorAll('video')) {
-                                    v.muted = true;
-                                    const p = v.play();
-                                    if (p && p.catch) p.catch(() => {});
-                                }
-                            }""")
-                        except Exception:
-                            pass
-                    page.wait_for_timeout(8000)
-                except Exception:
-                    pass
-
-                for candidate in inspect_frames():
-                    if candidate not in candidate_urls:
-                        candidate_urls.append(candidate)
-
-                # Prefer an actual browser-request URL, then a discovered source.
-                request_urls = [item["url"] for item in media_requests]
-                response_urls = [item["url"] for item in media_responses if item["status"] == 200]
-                video_url = next((u for u in response_urls if looks_like_video(u)), None)
-                if not video_url:
-                    video_url = next((u for u in request_urls if looks_like_video(u)), None)
-                if not video_url:
-                    video_url = next((u for u in candidate_urls if looks_like_video(u)), None)
-
-                if not video_url:
-                    statuses = ", ".join(
-                        f'{item["status"]}:{item["content_type"] or item["url"][:100]}'
-                        for item in media_responses[-8:]
-                    ) or "no video network response observed"
-                    page.remove_listener("request", remember_request)
-                    page.remove_listener("response", remember_response)
-                    raise RuntimeError(
-                        "Could not discover the animation media URL in the page, its frames, "
-                        "or browser network requests (" + statuses + ")."
-                    )
-
-                request_headers = {}
-                for item in reversed(media_requests):
-                    if item["url"] == video_url:
-                        request_headers = item["headers"]
-                        break
+                media = urlparse(video_url)
+                if (
+                    media.scheme != "https"
+                    or media.hostname != "cdn.saradahentai.com"
+                    or not media.path.lower().endswith(".mp4")
+                ):
+                    raise RuntimeError("The sarada-video source was found, but it is not a valid direct CDN MP4 URL.")
 
                 filename = base if base.lower().endswith(".mp4") else base + ".mp4"
                 output = output_dir / filename
-                emit("Found the player media request. Downloading video…")
+                emit("Direct MP4 found. Downloading…")
+
+                # Copy the browser session context so CDN requests receive the
+                # same cookies, user agent, and page referrer as the player.
                 session = requests.Session()
-                headers = dict(request_headers)
-                for key in list(headers):
-                    if key.lower() in {"range", "host", "content-length", "connection", "accept-encoding"}:
-                        headers.pop(key, None)
-                headers.setdefault("User-Agent", UA)
-                headers.setdefault("Referer", page.url)
-                headers.setdefault("Accept", "video/mp4,video/*;q=0.9,*/*;q=0.8")
-                session.headers.update(headers)
+                session.headers.update({
+                    "User-Agent": UA,
+                    "Referer": page.url,
+                    "Origin": "https://saradahentai.com",
+                    "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
+                })
                 for cookie in context.cookies([video_url]):
-                    session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"), path=cookie.get("path", "/"))
+                    session.cookies.set(
+                        cookie["name"], cookie["value"],
+                        domain=cookie.get("domain"), path=cookie.get("path", "/")
+                    )
 
                 try:
                     with session.get(video_url, stream=True, timeout=(30, 180)) as response:
-                        if response.status_code == 403:
-                            browser_status = ", ".join(
-                                str(item["status"]) for item in media_responses if item["url"] == video_url
-                            ) or "not observed"
-                            raise RuntimeError(
-                                "The CDN returned HTTP 403 to the downloader. "
-                                "Browser player response status: " + browser_status + "."
-                            )
                         response.raise_for_status()
                         content_type = response.headers.get("content-type", "").lower()
-                        if not content_type.startswith("video/") and "octet-stream" not in content_type:
-                            raise RuntimeError("The media URL returned " + (content_type or "an unknown content type") + ", not video data.")
+                        if "text/html" in content_type:
+                            raise RuntimeError("The direct MP4 URL returned HTML instead of video data.")
                         total = 0
                         with output.open("wb") as handle:
                             for chunk in response.iter_content(chunk_size=1024 * 1024):
@@ -336,14 +227,11 @@ def main():
                 except Exception:
                     output.unlink(missing_ok=True)
                     raise
-                finally:
-                    page.remove_listener("request", remember_request)
-                    page.remove_listener("response", remember_response)
 
                 if total == 0:
-                    raise RuntimeError("The video transfer returned an empty file.")
+                    raise RuntimeError("The direct MP4 download returned an empty file.")
                 print("RESULT:" + str(output), flush=True)
-                emit("Animation download complete.")
+                emit("Animation MP4 downloaded successfully.")
                 return
 
             # Comic and picture pages are galleries: download their images and ZIP them.
