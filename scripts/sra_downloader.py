@@ -197,39 +197,102 @@ def main():
                 output = output_dir / filename
                 emit("Direct MP4 found. Downloading…")
 
-                # Copy the browser session context so CDN requests receive the
-                # same cookies, user agent, and page referrer as the player.
+                # Mirror the native HTML5 player's byte-range requests. The CDN
+                # serves this MP4 as partial content (HTTP 206), so fetch it in
+                # bounded ranges instead of relying on one ordinary full-file GET.
                 session = requests.Session()
+                browser_ua = page.evaluate("navigator.userAgent") or UA
                 session.headers.update({
-                    "User-Agent": UA,
+                    "User-Agent": browser_ua,
                     "Referer": page.url,
                     "Origin": "https://saradahentai.com",
                     "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
+                    "Sec-Fetch-Dest": "video",
+                    "Sec-Fetch-Mode": "no-cors",
+                    "Sec-Fetch-Site": "same-site",
+                    "Connection": "keep-alive",
                 })
                 for cookie in context.cookies([video_url]):
-                    session.cookies.set(
-                        cookie["name"], cookie["value"],
-                        domain=cookie.get("domain"), path=cookie.get("path", "/")
-                    )
+                    try:
+                        session.cookies.set(
+                            cookie["name"], cookie["value"],
+                            domain=cookie.get("domain"), path=cookie.get("path", "/")
+                        )
+                    except Exception:
+                        pass
 
+                chunk_size = 8 * 1024 * 1024
+                total = 0
+                offset = 0
+                emit("Downloading MP4 with browser-style HTTP Range requests…")
                 try:
-                    with session.get(video_url, stream=True, timeout=(30, 180)) as response:
-                        response.raise_for_status()
-                        content_type = response.headers.get("content-type", "").lower()
-                        if "text/html" in content_type:
-                            raise RuntimeError("The direct MP4 URL returned HTML instead of video data.")
-                        total = 0
-                        with output.open("wb") as handle:
-                            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                                if chunk:
-                                    handle.write(chunk)
-                                    total += len(chunk)
+                    with output.open("wb") as handle:
+                        while True:
+                            range_end = offset + chunk_size - 1
+                            headers = {"Range": f"bytes={offset}-{range_end}"}
+                            with session.get(
+                                video_url, headers=headers, stream=True,
+                                timeout=(30, 180), allow_redirects=True
+                            ) as response:
+                                if response.status_code not in (200, 206):
+                                    response.raise_for_status()
+                                    raise RuntimeError(
+                                        f"CDN returned unexpected HTTP {response.status_code}."
+                                    )
+                                content_type = response.headers.get("content-type", "").lower()
+                                if "text/html" in content_type:
+                                    raise RuntimeError("The MP4 URL returned an HTML page instead of video data.")
+
+                                if response.status_code == 200:
+                                    # Some CDN edges ignore Range and return the complete file.
+                                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                                        if chunk:
+                                            handle.write(chunk)
+                                            total += len(chunk)
+                                    break
+
+                                content_range = response.headers.get("Content-Range", "")
+                                match = re.match(r"bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", content_range, re.I)
+                                if not match:
+                                    raise RuntimeError(
+                                        "CDN returned HTTP 206 without a valid Content-Range header."
+                                    )
+                                returned_start, returned_end = int(match.group(1)), int(match.group(2))
+                                if returned_start != offset or returned_end < returned_start:
+                                    raise RuntimeError(
+                                        f"Unexpected byte range from CDN: {content_range or 'missing'}."
+                                    )
+                                expected = returned_end - returned_start + 1
+                                received = 0
+                                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                                    if chunk:
+                                        handle.write(chunk)
+                                        received += len(chunk)
+                                        total += len(chunk)
+                                if received != expected:
+                                    raise RuntimeError(
+                                        f"Incomplete video range: received {received} of {expected} bytes."
+                                    )
+
+                                if match.group(3) == "*":
+                                    # Unknown total: a short final range indicates EOF.
+                                    if received < chunk_size:
+                                        break
+                                    offset = returned_end + 1
+                                else:
+                                    file_size = int(match.group(3))
+                                    if returned_end + 1 >= file_size:
+                                        break
+                                    offset = returned_end + 1
+                                    emit(f"Downloaded {total / (1024 * 1024):.1f} MiB…")
                 except Exception:
                     output.unlink(missing_ok=True)
                     raise
 
                 if total == 0:
+                    output.unlink(missing_ok=True)
                     raise RuntimeError("The direct MP4 download returned an empty file.")
+                emit(f"MP4 download complete ({total / (1024 * 1024):.1f} MiB).")
                 print("RESULT:" + str(output), flush=True)
                 emit("Animation MP4 downloaded successfully.")
                 return
