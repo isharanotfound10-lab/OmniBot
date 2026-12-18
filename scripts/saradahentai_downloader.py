@@ -155,7 +155,7 @@ def main() -> int:
                 kind = "hls"
             elif ".mpd" in lower:
                 kind = "dash"
-            elif request.resource_type == "media" and re.search(r"\\.(mp4|webm)(?:[?#]|$)", lower):
+            elif request.resource_type == "media" and re.search(r"\.(mp4|webm)(?:[?#]|$)", lower):
                 kind = "file"
             if kind and not any(item["url"] == value for item in media):
                 try:
