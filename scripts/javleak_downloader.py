@@ -91,7 +91,25 @@ def discover(page_url, selected_quality=None):
                ("file" if request.resource_type == "media" and any(x in low for x in (".mp4", ".webm")) else None))
         if kind and u not in requests_seen:
             requests_seen.add(u)
-            candidates.append({"url": u, "kind": kind})
+            try:
+                # Preserve the headers used by Chromium for this exact media request.
+                # Some media hosts reject a generic requests.get() without the
+                # originating player frame's Referer/Origin.
+                request_headers = request.all_headers()
+            except Exception:
+                request_headers = dict(request.headers)
+            safe_request_headers = {
+                key: value for key, value in request_headers.items()
+                if key.lower() in {
+                    "user-agent", "accept", "accept-language", "referer",
+                    "origin", "authorization", "x-requested-with"
+                }
+            }
+            candidates.append({
+                "url": u,
+                "kind": kind,
+                "request_headers": safe_request_headers
+            })
 
     def attach(p):
         if p not in pages:
@@ -281,9 +299,18 @@ def cookie_header(cookies, url):
     return "; ".join(values)
 
 
-def download_ranges(url, output, referer, cookies, connections=16):
+def download_ranges(url, output, referer, cookies, request_headers=None, connections=16):
+    # Start with the actual Chromium media-request headers when available.
+    # Retain safe defaults for fields that were not exposed by Playwright.
     headers = dict(HEADERS)
-    headers["Referer"] = referer
+    for key, value in (request_headers or {}).items():
+        if key.lower() in {
+            "user-agent", "accept", "accept-language", "referer",
+            "origin", "authorization", "x-requested-with"
+        } and value:
+            headers[key] = value
+    if referer and not any(k.lower() == "referer" for k in headers):
+        headers["Referer"] = referer
     cookie = cookie_header(cookies, url)
     if cookie:
         headers["Cookie"] = cookie
@@ -382,7 +409,10 @@ def main():
                     raise RuntimeError("HLS downloader did not produce an MP4.")
                 shutil.move(str(files[0]), str(target))
         else:
-            name = download_ranges(media["url"], target, result["referer"], result["cookies"])
+            name = download_ranges(
+                media["url"], target, result["referer"], result["cookies"],
+                request_headers=media.get("request_headers")
+            )
             if name and name.lower().endswith(".mp4") and name != target.name:
                 # Prefer the server's original filename when it is meaningful.
                 safe = safe_name(Path(name).stem)
