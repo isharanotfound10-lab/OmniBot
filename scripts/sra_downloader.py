@@ -1,6 +1,4 @@
 import argparse
-import os
-import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse, unquote
@@ -46,7 +44,7 @@ def main():
 
             age_gate = page.locator("#age-enter")
             try:
-                if age_gate.is_visible(timeout=2500):
+                if age_gate.count() and age_gate.is_visible():
                     emit("Confirming age gate…")
                     age_gate.click()
             except Exception:
