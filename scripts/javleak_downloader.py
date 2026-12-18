@@ -309,6 +309,13 @@ def main():
             if not tool:
                 raise RuntimeError("N_m3u8DL-RE is not installed.")
             header_lines = ["User-Agent: " + result["user_agent"], "Referer: " + result["referer"]]
+            # Reuse the headers Chromium sent for the selected manifest request.
+            for key, value in (media.get("request_headers") or {}).items():
+                if key.lower() in {
+                    "accept", "accept-language", "origin", "authorization",
+                    "x-requested-with"
+                } and value:
+                    header_lines.append(key + ": " + value)
             ck = cookie_header(result["cookies"], media["url"])
             if ck:
                 header_lines.append("Cookie: " + ck)
