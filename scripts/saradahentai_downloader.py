@@ -235,6 +235,7 @@ def main() -> int:
             return 0
 
         image_urls = collect_images(page)
+        cookies = context.cookies()
         browser.close()
 
     if not image_urls:
@@ -242,7 +243,7 @@ def main() -> int:
     emit(f"STATUS:Found {len(image_urls)} image(s). Downloading pages…")
     session = requests.Session()
     session.headers.update({"User-Agent": UA, "Referer": args.url})
-    for cookie in cookies if 'cookies' in locals() else []:
+    for cookie in cookies:
         try:
             session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"), path=cookie.get("path", "/"))
         except Exception:
