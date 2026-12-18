@@ -83,6 +83,9 @@ def discover(page_url, selected_quality=None):
     requests_seen = set()
     user_cookies = []
     user_agent = UA
+    browser_media_dir = Path(tempfile.mkdtemp(prefix="javleak-browser-media-"))
+    browser_media = []
+    browser_response_errors = []
 
     def capture_request(request):
         u = request.url
@@ -111,6 +114,38 @@ def discover(page_url, selected_quality=None):
                 "request_headers": safe_request_headers
             })
 
+    def capture_response(response):
+        # Preserve successful direct-media bytes received by Chromium itself.
+        # This avoids a second, non-browser HTTP client being rejected by hosts
+        # that bind media delivery to the active player session.
+        try:
+            request = response.request
+            url = request.url
+            low = url.lower()
+            if not (request.resource_type == "media" and any(x in low for x in (".mp4", ".webm"))):
+                return
+            status = response.status
+            if status not in (200, 206):
+                browser_response_errors.append({"url": url, "status": status})
+                return
+            body = response.body()
+            if not body:
+                return
+            headers = response.headers
+            content_range = headers.get("content-range", "")
+            request_range = request.headers.get("range", "")
+            index = len(browser_media)
+            path = browser_media_dir / (f"media-{index:05d}.bin")
+            path.write_bytes(body)
+            browser_media.append({
+                "url": url, "path": str(path), "status": status,
+                "content_range": content_range, "request_range": request_range,
+                "content_type": headers.get("content-type", ""),
+                "content_length": len(body)
+            })
+        except Exception as exc:
+            browser_response_errors.append({"error": str(exc)[:240]})
+
     def attach(p):
         if p not in pages:
             pages.append(p)
@@ -129,6 +164,7 @@ def discover(page_url, selected_quality=None):
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(user_agent=user_agent, viewport={"width": 1365, "height": 900})
         context.on("request", capture_request)
+        context.on("response", capture_response)
         context.on("page", attach)
         page = context.new_page()
         attach(page)
@@ -188,9 +224,13 @@ def discover(page_url, selected_quality=None):
                 user_cookies = context.cookies()
             except Exception:
                 pass
+            # Drain queued response events before closing Chromium.
+            page.wait_for_timeout(1200)
             browser.close()
             return {"mode": "resolved", "title": title, "options": [chosen], "candidates": candidates,
-                    "cookies": user_cookies, "user_agent": user_agent, "referer": page_url}
+                    "cookies": user_cookies, "user_agent": user_agent, "referer": page_url,
+                    "browser_media": browser_media, "browser_media_dir": str(browser_media_dir),
+                    "browser_response_errors": browser_response_errors}
 
         browser.close()
         raise RuntimeError("The Watch Movie (Player 1) Video.js player or its quality controls were not found.")
@@ -335,10 +375,51 @@ def main():
                     raise RuntimeError("HLS downloader did not produce an MP4.")
                 shutil.move(str(files[0]), str(target))
         else:
-            name = download_ranges(
-                media["url"], target, result["referer"], result["cookies"],
-                request_headers=media.get("request_headers")
-            )
+            # If Chromium successfully received the MP4, use those exact bytes
+            # rather than asking the host again from requests (which can 403).
+            captured = result.get("browser_media") or []
+            full = next((x for x in captured if x["status"] == 200 and
+                         (x["content_length"] >= 8 * 1024 * 1024 or
+                          not x["content_range"])), None)
+            if full:
+                shutil.copyfile(full["path"], target)
+                name = Path(urlsplit(full["url"]).path).name
+            else:
+                ranges = []
+                for item in captured:
+                    match = re.match(r"bytes (\\d+)-(\\d+)/(\\d+|\\*)", item.get("content_range", ""), re.I)
+                    if match:
+                        ranges.append((int(match.group(1)), int(match.group(2)), item))
+                if ranges:
+                    ranges.sort(key=lambda x: x[0])
+                    total = int(re.match(r"bytes \\d+-\\d+/(\\d+)", ranges[0][2]["content_range"], re.I).group(1)) if re.match(r"bytes \\d+-\\d+/(\\d+)", ranges[0][2]["content_range"], re.I) else -1
+                    cursor = 0
+                    contiguous = []
+                    for start, end, item in ranges:
+                        if start != cursor:
+                            break
+                        contiguous.append(item)
+                        cursor = end + 1
+                    if total > 0 and cursor == total:
+                        with target.open("wb") as output:
+                            for item in contiguous:
+                                with open(item["path"], "rb") as source:
+                                    shutil.copyfileobj(source, output, 1024 * 1024)
+                        name = Path(urlsplit(media["url"]).path).name
+                    else:
+                        raise RuntimeError(
+                            "Chromium received only part of the MP4 stream "
+                            f"({cursor} of {total if total > 0 else 'unknown'} bytes). "
+                            "The player did not request the complete file during capture."
+                        )
+                else:
+                    statuses = ", ".join(str(x.get("status")) for x in result.get("browser_response_errors", []) if x.get("status"))
+                    if statuses:
+                        raise RuntimeError("Chromium's own media request was rejected (HTTP " + statuses + "); the site did not deliver the MP4 to the player.")
+                    name = download_ranges(
+                        media["url"], target, result["referer"], result["cookies"],
+                        request_headers=media.get("request_headers")
+                    )
             if name and name.lower().endswith(".mp4") and name != target.name:
                 # Prefer the server's original filename when it is meaningful.
                 safe = safe_name(Path(name).stem)
@@ -347,8 +428,12 @@ def main():
                     target.rename(renamed)
                     target = renamed
         print("Saved:" + str(target), flush=True)
+        if result.get("browser_media_dir"):
+            shutil.rmtree(result["browser_media_dir"], ignore_errors=True)
         return 0
     except Exception as exc:
+        if "result" in locals() and result.get("browser_media_dir"):
+            shutil.rmtree(result["browser_media_dir"], ignore_errors=True)
         print("ERROR:" + str(exc), file=sys.stderr, flush=True)
         return 1
 
