@@ -167,18 +167,36 @@ def main():
                 pass
 
             page.wait_for_timeout(1000)
-            categories = page.locator(".sd-card-cat").evaluate_all(
-                "(nodes) => nodes.map(node => node.getAttribute('href') || '')"
-            )
-            category_text = " ".join(categories).lower()
-            if "/animation/" in category_text:
+            # Content pages do not reliably expose the search-card category
+            # element (.sd-card-cat). Detect the actual page payload first:
+            # animation player, single-picture lightbox image, or comic gallery.
+            page.wait_for_timeout(1500)
+            structure = page.evaluate("""() => {
+                const categoryLinks = Array.from(document.querySelectorAll(
+                    'a[href*="/category/"], a[href*="/animation/"], a[href*="/comic/"], a[href*="/pictures/"]'
+                )).map(a => a.getAttribute('href') || '').join(' ').toLowerCase();
+                return {
+                    hasVideo: !!document.querySelector('video[id^="sarada-video-"] source[src], video source[src*=".mp4"]'),
+                    hasPicture: !!document.querySelector('img.sd-single-lightbox-img'),
+                    hasComicGallery: !!document.querySelector('.sd-gallery-all, .sd-gallery-all-item'),
+                    categoryLinks
+                };
+            }""")
+            category_text = structure["categoryLinks"]
+            if structure["hasVideo"] or "/animation/" in category_text:
                 content_type = "animation"
-            elif "/comic/" in category_text:
-                content_type = "comic"
-            elif "/pictures/" in category_text:
+            elif structure["hasPicture"] or "/pictures/" in category_text:
                 content_type = "pictures"
+            elif structure["hasComicGallery"] or "/comic/" in category_text:
+                content_type = "comic"
             else:
-                raise RuntimeError("Could not identify the page type from .sd-card-cat (Animation, Comic, or Pictures).")
+                raise RuntimeError(
+                    "Could not identify this Sarada page. "
+                    f"Detected video={structure['hasVideo']}, "
+                    f"picture={structure['hasPicture']}, "
+                    f"comic_gallery={structure['hasComicGallery']}, "
+                    f"category_links={category_text[:300]!r}."
+                )
 
             data = page.evaluate("""() => {
                 const title = document.querySelector('meta[property="og:title"]')?.content
