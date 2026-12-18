@@ -282,7 +282,7 @@ def main() -> int:
                                     if line.lower().startswith("cookie:")), None)
                 if cookie_line:
                     header_lines.append(cookie_line)
-            headers = "\\r\\n".join(header_lines) + "\\r\\n"
+            headers = "\r\n".join(header_lines) + "\r\n"
             download_video(selected["url"], selected["kind"], headers, output)
             emit("Saved:" + str(output))
             return 0
