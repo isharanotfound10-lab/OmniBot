@@ -33,7 +33,18 @@ def main():
    link=page.locator('a.btn.submit-btn[href*="acek-cdn.com"],a.btn.submit-btn:has-text("Direct Download Link")').first;link.wait_for(state="visible",timeout=30000)
    href=link.get_attribute("href")
    if not href or urlparse(href).scheme!="https": raise RuntimeError("Direct Download Link was not available.")
-   filename=re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',video_title).strip(" .") or "javhd-video"
+   # Build the filename from the JavHD URL slug, not the Mycloudz/player title.
+   slug=urlparse(a.url).path.rstrip("/").split("/")[-1]
+   match=re.match(r"^([a-z]+-\d+)-(.+)$",slug,re.I)
+   if match:
+    code=match.group(1).upper()
+    words=re.sub(r"-s-","'s ",match.group(2),flags=re.I).replace("-"," ").split()
+    title=" ".join(w if w.isupper() else w[:1].upper()+w[1:].lower() for w in words)
+    filename=code+" "+title
+   else:
+    filename=video_title or "javhd-video"
+   filename=re.sub(r'[\\/:*?"<>|\x00-\x1f]',' ',filename)
+   filename=re.sub(r"\s+"," ",filename).strip(" .") or "javhd-video"
    if not re.search(r"\.(mp4|mkv|webm|mov|avi)$",filename,re.I): filename += ".mp4"
    print("RESULT:"+json.dumps({"url":urljoin(page.url,href),"filename":filename[:170],"quality":opts[a.index]["title"]}),flush=True)
   finally:c.close();b.close()
