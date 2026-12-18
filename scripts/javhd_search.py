@@ -39,6 +39,19 @@ def main():
                 item["title"] = re.sub(r"\\s+", " ", item["title"])
                 item["thumbnail"] = item["thumbnail"] if item["thumbnail"].startswith("https://") else ""
                 clean.append(item)
+            # Scroll through the result list so lazy-loaded thumbnails are requested.
+            page.evaluate("""async () => {
+                const root = document.querySelector('#search-results');
+                if (root) {
+                    const step = Math.max(500, Math.floor(window.innerHeight * 0.75));
+                    for (let y = 0; y < root.scrollHeight; y += step) {
+                        window.scrollTo(0, root.offsetTop + y);
+                        await new Promise(resolve => setTimeout(resolve, 120));
+                    }
+                    window.scrollTo(0, root.offsetTop + root.scrollHeight);
+                }
+            }""")
+            page.wait_for_timeout(5000)
             page.locator("#search-results").screenshot(path=args.screenshot, timeout=30000)
             print(json.dumps({"query": args.query, "page": args.page, "results": clean, "screenshot": args.screenshot}))
         finally:
