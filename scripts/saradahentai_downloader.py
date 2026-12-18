@@ -163,6 +163,7 @@ def main() -> int:
     DEBUG_DIR = output_dir
 
     media = []
+    observed_media = []
     pages = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -180,18 +181,20 @@ def main() -> int:
                 # Some Sarada video URLs have no .mp4/.webm suffix; Chromium
                 # still identifies them as media requests.
                 kind = "file"
-            # Never retain a stream until the ad has explicitly been skipped.
-            # The first media request is commonly the advertisement itself.
-            if kind and ad_skipped[0] and not any(item["url"] == value for item in media):
+            if kind:
                 try:
                     request_headers = request.all_headers()
                 except Exception:
                     request_headers = {}
-                media.append({
-                    "url": value, "kind": kind, "headers": request_headers,
-                    "captured_at": time.monotonic(), "after_skip": True,
-                })
-                emit("STATUS:Detected post-ad video stream (" + kind + ").")
+                if not any(item["url"] == value for item in observed_media):
+                    observed_media.append({"url": value, "kind": kind})
+                # Only post-skip requests are eligible for download.
+                if ad_skipped[0] and not any(item["url"] == value for item in media):
+                    media.append({
+                        "url": value, "kind": kind, "headers": request_headers,
+                        "captured_at": time.monotonic(), "after_skip": True,
+                    })
+                    emit("STATUS:Detected post-ad video stream (" + kind + ").")
         context.on("request", capture)
         page = context.new_page()
         pages.append(page)
@@ -268,7 +271,7 @@ def main() -> int:
                 save_debug_screenshot(page, output_dir)
                 # Include a compact network trace so the workflow log shows what
                 # the player requested even when its skip control is absent.
-                for item in media[-12:]:
+                for item in observed_media[-20:]:
                     emit("DEBUG_MEDIA:" + item["kind"] + " " + item["url"][:500])
                 browser.close()
                 raise RuntimeError("The advertisement's Skip Ad control did not appear within 60 seconds. Screenshot and media-request diagnostics were saved.")
