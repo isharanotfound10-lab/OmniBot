@@ -187,7 +187,10 @@ def main() -> int:
                 except Exception:
                     request_headers = {}
                 if not any(item["url"] == value for item in observed_media):
-                    observed_media.append({"url": value, "kind": kind})
+                    observed_media.append({
+                        "url": value, "kind": kind, "headers": request_headers,
+                        "captured_at": time.monotonic(),
+                    })
                 # Only post-skip requests are eligible for download.
                 if ad_skipped[0] and not any(item["url"] == value for item in media):
                     media.append({
@@ -233,54 +236,58 @@ def main() -> int:
         emit("STATUS:Detected " + content_type.upper() + ": " + base)
 
         if content_type == "video":
-            # Start playback once. The first stream may be an advert, so do not
-            # capture any media until the visible Skip Ad control is clicked.
+            # Start playback once, then wait 3.5 seconds for the optional ad UI.
             play = page.locator(".fluid_initial_play").first
             try:
                 if play.count() and play.is_visible():
                     play.click(timeout=5000)
-                    emit("STATUS:Started the player; waiting for the advertisement skip control…")
+                    emit("STATUS:Clicked Play; checking for an optional advertisement…")
             except Exception:
                 pass
 
+            page.wait_for_timeout(3500)
             skip = page.locator(".skip_button .js-skipHref").first
-            skip_deadline = time.monotonic() + 4.0
             skipped = False
-            while time.monotonic() < skip_deadline:
-                try:
-                    if skip.count() and skip.is_visible() and skip.is_enabled():
-                        skip.click(timeout=5000)
-                        ad_skipped[0] = True
-                        media.clear()
-                        skipped = True
-                        emit("STATUS:Advertisement detected and skipped. Waiting for the actual video stream…")
-                        page.wait_for_timeout(700)
-                        break
-                except Exception:
-                    pass
-                page.wait_for_timeout(200)
-
-            if not skipped:
-                # No ad/skip control appeared quickly. Treat this as a direct-play
-                # page: click the player overlay again rather than waiting 60s.
-                emit("STATUS:No Skip Ad button appeared in 4 seconds; clicking Play again…")
-                media.clear()
-                try:
+            try:
+                if skip.count() and skip.is_visible() and skip.is_enabled():
+                    skip.click(timeout=5000)
+                    ad_skipped[0] = True
+                    media.clear()
+                    skipped = True
+                    emit("STATUS:Advertisement detected; clicked Skip Ad.")
+                    page.wait_for_timeout(500)
+                    # After skipping, click the player overlay again only if it is visible.
                     play = page.locator(".fluid_initial_play").first
-                    if play.count():
-                        play.click(timeout=5000, force=True)
-                except Exception as exc:
-                    emit("WARNING:Second Play click did not complete: " + str(exc)[:180])
-                ad_skipped[0] = True
-                page.wait_for_timeout(500)
+                    try:
+                        if play.count() and play.is_visible():
+                            play.click(timeout=4000)
+                            emit("STATUS:Clicked Play again after skipping the ad.")
+                    except Exception as exc:
+                        emit("WARNING:Post-ad Play click failed: " + str(exc)[:180])
+                    page.wait_for_timeout(500)
+                else:
+                    # No skip control after 3.5 seconds means this is a no-ad
+                    # playback. Promote the media request(s) already observed
+                    # since the initial Play click instead of waiting for a
+                    # request that will never fire again.
+                    emit("STATUS:No Skip Ad button after 3.5 seconds; using the video request already observed.")
+                    ad_skipped[0] = True
+                    media.extend(
+                        dict(item, after_skip=True)
+                        for item in observed_media
+                        if not any(existing["url"] == item["url"] for existing in media)
+                    )
+            except Exception as exc:
+                emit("WARNING:Could not inspect the Skip Ad control: " + str(exc)[:180])
 
-            # Only post-skip media requests are accepted by capture().
+            # For an ad, capture() only accepts requests made after Skip Ad.
+            # For no-ad playback, the already observed request was promoted above.
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if media:
                     break
-                # Retry Play only after the ad has been skipped and the real player
-                # is still showing its initial overlay.
+                # Retry Play only after the ad check if the real player still
+                # shows its initial overlay.
                 try:
                     if play.count() and play.is_visible():
                         play.click(timeout=2000)
