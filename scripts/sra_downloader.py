@@ -172,43 +172,91 @@ def main():
             emit("Detected " + content_type.upper() + ": " + base)
 
             if content_type == "animation":
-                # Only animation pages use the video-element source download.
-                emit("Reading the animation's actual video source…")
-                source = page.locator("video.js-fluid-player source[src], video[id^='sarada-video'] source[src]").first
-                source.wait_for(state="attached", timeout=30000)
+                # The <source> URL is a player media URL, not necessarily a public
+                # download endpoint. Let Chromium initiate playback first so we can
+                # reuse the exact browser request headers and cookies for the transfer.
+                emit("Reading the animation's player video source…")
                 video_url = page.evaluate("""() => {
-                    const video = document.querySelector('video.js-fluid-player, video[id^="sarada-video"]');
+                    const video = document.querySelector('video.js-fluid-player, video[id^="sarada-video"], video');
                     const source = video?.querySelector('source[src]');
-                    return source?.src || source?.getAttribute('src') || video?.getAttribute('src') || '';
+                    return source?.src || source?.getAttribute('src') || video?.currentSrc || video?.getAttribute('src') || '';
                 }""")
                 media = urlparse(video_url)
                 if media.scheme != "https" or media.hostname != "cdn.saradahentai.com" or not media.path.lower().endswith(".mp4"):
-                    raise RuntimeError("The animation page did not expose a direct SaradaHentai CDN MP4 source.")
+                    raise RuntimeError("The animation page did not expose a SaradaHentai CDN MP4 video source.")
+
+                browser_media_headers = {}
+                browser_media_responses = []
+
+                def remember_media_request(request):
+                    request_url = request.url
+                    if request_url.split("?", 1)[0] == video_url.split("?", 1)[0]:
+                        try:
+                            browser_media_headers.update(request.all_headers())
+                        except Exception:
+                            pass
+
+                def remember_media_response(response):
+                    if response.url.split("?", 1)[0] == video_url.split("?", 1)[0]:
+                        browser_media_responses.append(response.status)
+
+                page.on("request", remember_media_request)
+                page.on("response", remember_media_response)
+                video = page.locator("video.js-fluid-player, video[id^='sarada-video'], video").first
+                try:
+                    # Trigger the native player request; do not treat the source
+                    # attribute itself as proof that the URL is directly downloadable.
+                    page.evaluate("""() => {
+                        const v = document.querySelector('video.js-fluid-player, video[id^="sarada-video"], video');
+                        if (v) { v.muted = true; const p = v.play(); if (p?.catch) p.catch(() => {}); }
+                    }""")
+                    page.wait_for_timeout(7000)
+                except Exception:
+                    pass
+                finally:
+                    page.remove_listener("request", remember_media_request)
+                    page.remove_listener("response", remember_media_response)
 
                 filename = base if base.lower().endswith(".mp4") else base + ".mp4"
                 output = output_dir / filename
-                emit("Downloading animation MP4…")
+                emit("Downloading the player video using its browser request headers…")
                 session = requests.Session()
-                session.headers.update({
-                    "User-Agent": UA,
-                    "Referer": page.url,
-                    "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
-                })
+                headers = dict(browser_media_headers)
+                # Range requests are for playback buffering. A full-file transfer
+                # must start at byte zero and should not inherit a partial range.
+                for key in list(headers):
+                    if key.lower() in {"range", "host", "content-length", "connection", "accept-encoding"}:
+                        headers.pop(key, None)
+                headers.setdefault("User-Agent", UA)
+                headers.setdefault("Referer", page.url)
+                headers.setdefault("Accept", "video/mp4,video/*;q=0.9,*/*;q=0.8")
+                session.headers.update(headers)
                 for cookie in context.cookies([video_url]):
                     session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"), path=cookie.get("path", "/"))
-                with session.get(video_url, stream=True, timeout=(30, 180)) as response:
-                    response.raise_for_status()
-                    content_type = response.headers.get("content-type", "").lower()
-                    if "text/html" in content_type:
-                        raise RuntimeError("The CDN returned HTML instead of the MP4.")
-                    total = 0
-                    with output.open("wb") as handle:
-                        for chunk in response.iter_content(chunk_size=1024 * 1024):
-                            if chunk:
-                                handle.write(chunk)
-                                total += len(chunk)
+
+                try:
+                    with session.get(video_url, stream=True, timeout=(30, 180)) as response:
+                        if response.status_code == 403:
+                            raise RuntimeError(
+                                "The CDN rejected a standalone transfer (HTTP 403). "
+                                "Player request status: " + (", ".join(map(str, browser_media_responses)) or "not observed") +
+                                ". The browser must successfully load the video before it can be downloaded."
+                            )
+                        response.raise_for_status()
+                        content_type = response.headers.get("content-type", "").lower()
+                        if "text/html" in content_type:
+                            raise RuntimeError("The CDN returned an HTML page instead of video data.")
+                        total = 0
+                        with output.open("wb") as handle:
+                            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                                if chunk:
+                                    handle.write(chunk)
+                                    total += len(chunk)
+                except Exception:
+                    output.unlink(missing_ok=True)
+                    raise
                 if total == 0:
-                    raise RuntimeError("The MP4 download was empty.")
+                    raise RuntimeError("The video transfer returned an empty file.")
                 print("RESULT:" + str(output), flush=True)
                 emit("Animation download complete.")
                 return
