@@ -19,7 +19,7 @@ def emit(message):
 
 
 def safe_name(value):
-    value = re.sub(r'\s*[-|–—:]\s*SaradaHentai.*, '', value or '', flags=re.I)
+    value = re.sub(r"\s*[-|–—:]\s*SaradaHentai.*$", "", value or "", flags=re.I)
     value = "".join(ch if ch.isalnum() or ch in " ._'-()&" else " " for ch in value)
     value = " ".join(value.split()).strip(" ._-")
     return value[:170] or "sarada-download"
