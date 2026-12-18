@@ -204,12 +204,11 @@ def main():
                 browser_ua = page.evaluate("navigator.userAgent") or UA
                 session.headers.update({
                     "User-Agent": browser_ua,
-                    "Referer": page.url,
-                    "Origin": "https://saradahentai.com",
+                    # The screenshot shows the MP4 opened directly in the address bar.
+                    # Do not send the content-page Referer/Origin: the CDN may
+                    # treat those as hotlinking and reject the request.
                     "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
-                    "Sec-Fetch-Dest": "video",
-                    "Sec-Fetch-Mode": "no-cors",
-                    "Sec-Fetch-Site": "same-site",
+                    "Accept-Encoding": "identity",
                     "Connection": "keep-alive",
                 })
                 for cookie in context.cookies([video_url]):
