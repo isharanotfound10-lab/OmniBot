@@ -1,14 +1,15 @@
 import {spawn} from "node:child_process";
-import {mkdtemp,rm,stat,rename} from "node:fs/promises";
+import {mkdtemp,rm,stat,rename,readFile} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {sessionKey,storeSession} from "../../core/reply-session.js";
 const resolver=fileURLToPath(new URL("../../../scripts/javhd_downloader.py",import.meta.url));
+const searcher=fileURLToPath(new URL("../../../scripts/javhd_search.py",import.meta.url));
 const downloader=fileURLToPath(new URL("../../../scripts/direct_file_downloader.py",import.meta.url));
 const pending=new Map(),active=new Set(),TTL=20*60*1000;
 const keyFor=c=>c.chat+":"+(c.senderJid||c.sender);
 const extract=s=>(s.match(/https?:\/\/[^\s<>\]]+/i)?.[0]||"").replace(/[),.]+$/,"");
-function run(script,args,onStatus){
+function runSearch(query,screenshot){return new Promise((resolve,reject)=>{const p=spawn("python3",[searcher,query,"--page","1","--screenshot",screenshot],{stdio:["ignore","pipe","pipe"]});let out="",err="";p.stdout.on("data",d=>out+=d);p.stderr.on("data",d=>err+=d);p.on("error",reject);p.on("close",code=>{if(code!==0)return reject(new Error((err||"JAVHD search failed").trim().slice(-900)));try{resolve(JSON.parse(out));}catch{reject(new Error("JAVHD search returned invalid data."));}});});}\nfunction searchMenu(data){return ["🔎 JAVHD — search results","",...data.results.map((x,i)=>(i+1)+". "+x.title+(x.duration?" · "+x.duration:"")),"","Reply to this message with a number to download."].join("\\n");}\nfunction run(script,args,onStatus){
  return new Promise((resolve,reject)=>{const p=spawn("python3",[script,...args],{stdio:["ignore","pipe","pipe"]});let out="",err="",buf="";
  p.stdout.on("data",d=>{out+=d;buf+=d;const lines=buf.split(/[\r\n]+/);buf=lines.pop()||"";for(const l of lines){if(l.startsWith("STATUS:"))Promise.resolve(onStatus?.(l.slice(7))).catch(()=>{});else if(l.startsWith("PROGRESS:")){const m=l.match(/^PROGRESS:(\d+):(\d+):(\d+)$/);if(m&&m[3]!=="0")Promise.resolve(onStatus?.("Downloading video… "+m[1]+"%")).catch(()=>{});}}});
  p.stderr.on("data",d=>err+=d);p.on("error",reject);p.on("close",code=>code===0?resolve(out):reject(new Error((err||out||"JavHD helper failed").trim().slice(-1100))));});
