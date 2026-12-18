@@ -15,10 +15,9 @@ def emit(message):
 
 
 def safe_name(value):
-    value = re.sub(r'[\\\\/:*?"<>|\\x00-\\x1f]', " ", value or "")
-    value = re.sub(r"\\s+", " ", value).strip(" ._-")
+    value = "".join(ch if ch.isalnum() or ch in " ._'-()&" else " " for ch in (value or ""))
+    value = " ".join(value.split()).strip(" ._-")
     return value[:170] or "sarada-video"
-
 
 def main():
     parser = argparse.ArgumentParser(description="Download the MP4 source from a SaradaHentai video page.")
