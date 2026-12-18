@@ -10,7 +10,7 @@ const keyFor=c=>c.chat+":"+(c.senderJid||c.sender);
 const extract=s=>(s.match(/https?:\/\/[^\s<>\]]+/i)?.[0]||"").replace(/[),.]+$/,"");
 function run(script,args,onStatus){
  return new Promise((resolve,reject)=>{const p=spawn("python3",[script,...args],{stdio:["ignore","pipe","pipe"]});let out="",err="",buf="";
- p.stdout.on("data",d=>{out+=d;buf+=d;const lines=buf.split(/[\r\n]+/);buf=lines.pop()||"";for(const l of lines)if(l.startsWith("STATUS:"))Promise.resolve(onStatus?.(l.slice(7))).catch(()=>{});});
+ p.stdout.on("data",d=>{out+=d;buf+=d;const lines=buf.split(/[\r\n]+/);buf=lines.pop()||"";for(const l of lines){if(l.startsWith("STATUS:"))Promise.resolve(onStatus?.(l.slice(7))).catch(()=>{});else if(l.startsWith("PROGRESS:")){const m=l.match(/^PROGRESS:(\\d+):(\\d+):(\\d+)$/);if(m)Promise.resolve(onStatus?.("Downloading video… "+m[1]+"%")).catch(()=>{});}}});
  p.stderr.on("data",d=>err+=d);p.on("error",reject);p.on("close",code=>code===0?resolve(out):reject(new Error((err||out||"JavHD helper failed").trim().slice(-1100))));});
 }
 async function edit(sock,chat,key,text){if(key)try{await sock.sendMessage(chat,{text,edit:key});}catch{}}
