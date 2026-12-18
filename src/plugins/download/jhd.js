@@ -1,5 +1,5 @@
 import {spawn} from "node:child_process";
-import {mkdtemp,rm,stat} from "node:fs/promises";
+import {mkdtemp,rm,stat,rename} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {sessionKey,storeSession} from "../../core/reply-session.js";
@@ -37,8 +37,10 @@ export default {name:"jhd",aliases:["javhd"],category:"download",description:"Do
    const resolved=JSON.parse(line.slice(7));
    const result=await run(downloader,[resolved.url,"--output",dir,"--connections","16","--referer","https://mycloudz.cc/"],m=>edit(sock,chat,statusKey,progressLabel(m)));
    const dl=result.split(/\r?\n/).find(x=>x.startsWith("RESULT:"));if(!dl)throw Error("Downloader returned no file result.");
-   const file=JSON.parse(dl.slice(7)),filePath=path.resolve(file.path);
+   const file=JSON.parse(dl.slice(7));let filePath=path.resolve(file.path);
    if(!filePath.startsWith(path.resolve(dir)+path.sep))throw Error("Invalid download output path.");
+   const desired=String(resolved.filename||"javhd-video.mp4").replace(/[\\\\/:*?"<>|\\x00-\\x1f]/g,"_").replace(/^\\.+|\\s+$/g,"").slice(0,170)||"javhd-video.mp4";
+   if(path.basename(filePath)!==desired){const renamed=path.join(dir,desired);await rename(filePath,renamed);filePath=renamed;}
    const info=await stat(filePath);if(!info.size)throw Error("Downloaded file is empty.");
    await edit(sock,chat,statusKey,"📤 Uploading video…");
    const sent=await sock.sendMessage(chat,{document:{url:filePath},mimetype:file.mimetype||"video/mp4",fileName:path.basename(filePath),caption:resolved.quality},{quoted:msg});
