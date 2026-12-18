@@ -150,7 +150,7 @@ export default {
       const pictureUrl = output.split(/\r?\n/).find(line => line.startsWith("PICTURE_URL:"))?.slice(12).trim();
       if (pictureUrl) {
         const picture = new URL(pictureUrl);
-        if (picture.protocol !== "https:" || picture.hostname !== "cdn.saradahentai.com" || !/\\.(jpe?g|png|webp|gif)$/i.test(picture.pathname)) {
+        if (picture.protocol !== "https:" || picture.hostname !== "cdn.saradahentai.com" || !/\.(jpe?g|png|webp|gif)$/i.test(picture.pathname)) {
           throw new Error("Downloader returned an invalid picture URL.");
         }
         const sent = await sock.sendMessage(chat, {
@@ -193,7 +193,9 @@ export default {
       if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the upload.");
 
     } catch (error) {
-      console.error("[sara] " + String(error.message || error));
+      const message = String(error.message || error);
+      console.error("[sara] " + message);
+      try { await reply("❌ SaradaHentai download failed.\\n" + message.slice(0, 900)); } catch {}
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(chat);
