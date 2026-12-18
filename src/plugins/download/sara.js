@@ -35,7 +35,11 @@ function runDownloader(url, outputDir, onStatus) {
     child.on("error", reject);
     child.on("close", code => {
       if (code === 0) resolve(stdout);
-      else reject(new Error((stderr || stdout || `Downloader exited with code ${code}`).trim().slice(-1200)));
+      else {
+        const error = new Error((stderr || stdout || `Downloader exited with code ${code}`).trim().slice(-1200));
+        error.stdout = stdout;
+        reject(error);
+      }
     });
   });
 }
@@ -147,7 +151,23 @@ export default {
       }
       throw new Error("Downloader finished without producing a video or ZIP archive.");
     } catch (error) {
-      await update("❌ download failed.\n" + String(error.message || error).slice(0, 850));
+      await update("❌ download failed.\n" + String(error.message || error).slice(0, 700));
+      const diagnosticOutput = String(error.stdout || "");
+      const screenshotLine = diagnosticOutput.split(/\r?\n/).find(line => line.startsWith("SCREENSHOT:"));
+      const screenshotPath = screenshotLine?.slice("SCREENSHOT:".length).trim();
+      if (screenshotPath) {
+        try {
+          const screenshotInfo = await stat(screenshotPath);
+          if (screenshotInfo.size) {
+            await sock.sendMessage(chat, {
+              image: { url: screenshotPath },
+              caption: "🌸 SaradaHentai — browser screenshot at the point of failure"
+            }, { quoted: msg });
+          }
+        } catch (screenshotError) {
+          await update("❌ Could not send the diagnostic screenshot: " + String(screenshotError.message || screenshotError).slice(0, 250));
+        }
+      }
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
