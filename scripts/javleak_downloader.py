@@ -315,6 +315,12 @@ def download_ranges(url, output, referer, cookies, request_headers=None, connect
     if cookie:
         headers["Cookie"] = cookie
     with requests.get(url, headers=headers, stream=True, timeout=(30, 90), allow_redirects=True) as r:
+        if r.status_code == 403:
+            raise RuntimeError(
+                "The media host returned HTTP 403 even with Chromium's captured request headers. "
+                "The host may require a fresh player-generated URL or may deny this runner. "
+                "Check whether the browser's own media request succeeded."
+            )
         r.raise_for_status()
         total = int(r.headers.get("Content-Length", "0") or 0)
         final_url = r.url
