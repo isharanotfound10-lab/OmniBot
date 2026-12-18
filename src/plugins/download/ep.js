@@ -15,22 +15,22 @@ function keyFor(context) {
 }
 
 function extractUrl(input) {
-  const markdown = input.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = input.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = input.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
 function safeFilename(title, extension = ".mp4") {
   let name = String(title || "eporner-video")
-    .replace(/\\s*[-|–—:]\\s*(?:ePorner|Eporner).*$/i, "")
-    .replace(/[\\\\/:*?"<>|\\x00-\\x1f]/g, " ")
-    .replace(/\\s+/g, " ")
+    .replace(/\s*[-|–—:]\s*(?:ePorner|Eporner).*$/i, "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .replace(/^[. ]+|[. ]+$/g, "")
     .slice(0, 150);
   if (!name) name = "eporner-video";
   if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name)) name = "_" + name;
-  const ext = /^\\.[a-z0-9]{1,8}$/i.test(extension) ? extension : ".mp4";
+  const ext = /^\.[a-z0-9]{1,8}$/i.test(extension) ? extension : ".mp4";
   return name + ext.toLowerCase();
 }
 
@@ -46,13 +46,13 @@ function run(script, args, onStatus) {
       const value = chunk.toString();
       stdout += value;
       buffer += value;
-      const lines = buffer.split(/[\\r\\n]+/);
+      const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
         if (line.startsWith("STATUS:")) {
           Promise.resolve(onStatus?.(line.slice(7))).catch(() => {});
         } else if (line.startsWith("PROGRESS:")) {
-          const match = line.match(/^PROGRESS:(\\d+):(\\d+):(\\d+)$/);
+          const match = line.match(/^PROGRESS:(\d+):(\d+):(\d+)$/);
           if (match) Promise.resolve(onStatus?.("Downloading video… " + match[1] + "%")).catch(() => {});
         }
       }
@@ -81,11 +81,11 @@ function makeMenu(options) {
     "",
     "Reply to this message with a number.",
     "Selection expires in 20 minutes."
-  ].join("\\n");
+  ].join("\n");
 }
 
 function parseResult(output, prefix) {
-  const line = output.split(/\\r?\\n/).find(value => value.startsWith(prefix));
+  const line = output.split(/\r?\n/).find(value => value.startsWith(prefix));
   if (!line) throw new Error("The downloader returned no result.");
   return JSON.parse(line.slice(prefix.length));
 }
@@ -107,7 +107,7 @@ export default {
         pending.delete(stateKey);
         return reply("⌛ Eporner selection expired. Send the video link again.");
       }
-      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a number from the Eporner download menu.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a number from the Eporner download menu.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= current.options.length) {
         return reply("❌ Choose an option from 1 to " + current.options.length + ".");
@@ -156,7 +156,7 @@ export default {
         await editStatus(sock, chat, current.promptKey, "✅ EPORNER video sent successfully.");
       } catch (error) {
         await editStatus(sock, chat, current.promptKey,
-          "❌ EPORNER download failed.\\n" + String(error.message || error).slice(0, 900));
+          "❌ EPORNER download failed.\n" + String(error.message || error).slice(0, 900));
       } finally {
         await rm(workDir, { recursive: true, force: true });
         active.delete(fallbackKey);
@@ -195,7 +195,7 @@ export default {
       });
     } catch (error) {
       await editStatus(sock, chat, status?.key,
-        "❌ EPORNER could not load download options.\\n" + String(error.message || error).slice(0, 900));
+        "❌ EPORNER could not load download options.\n" + String(error.message || error).slice(0, 900));
     } finally {
       active.delete(fallbackKey);
     }
