@@ -26,11 +26,6 @@ export default {
     if (active.has(chat)) return reply("⏳ A SaradaHentai download is already running in this chat.");
     active.add(chat);
     const workDir = await mkdtemp(path.join(config.tempDir, "sra-"));
-    const status = await reply("⏳ Opening SaradaHentai and identifying the page type…");
-    const update = async message => {
-      if (!status?.key) return;
-      try { await sock.sendMessage(chat, { text: "🌸 SaradaHentai — " + message, edit: status.key }); } catch {}
-    };
 
     try {
       const output = await new Promise((resolve, reject) => {
@@ -43,7 +38,6 @@ export default {
           pending = lines.pop() || "";
           for (const raw of lines) {
             const line = raw.trim();
-            if (line.startsWith("STATUS:")) update(line.slice(7));
           }
         });
         child.stderr.on("data", chunk => { stderr += chunk.toString(); });
@@ -54,6 +48,15 @@ export default {
         });
       });
 
+      const directUrl = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
+      if (directUrl) {
+        const direct = new URL(directUrl);
+        if (direct.protocol !== "https:" || direct.hostname !== "cdn.saradahentai.com" || !direct.pathname.toLowerCase().endsWith(".mp4")) {
+          throw new Error("Downloader returned an invalid direct MP4 URL.");
+        }
+        await sock.sendMessage(chat, { text: ".dn " + directUrl });
+        return;
+      }
       const videoPath = output.split(/\r?\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
       const zipPath = output.split(/\r?\n/).find(line => line.startsWith("ZIP:"))?.slice(4).trim();
       const resultPath = videoPath || zipPath;
@@ -68,7 +71,6 @@ export default {
 
       const isVideo = Boolean(videoPath);
       const filename = path.basename(resolved);
-      await update("Uploading " + filename + "…");
       const sent = await sock.sendMessage(chat, {
         document: { url: resolved },
         mimetype: isVideo ? "video/mp4" : "application/zip",
@@ -77,14 +79,8 @@ export default {
       }, { quoted: msg });
       if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the upload.");
 
-      if (isVideo) {
-        await update("✅ Animation sent: " + filename);
-      } else {
-        const done = output.split(/\r?\n/).find(line => line.startsWith("DONE:"));
-        await update("✅ Gallery ZIP sent." + (done ? " " + done.slice(5) + " images." : ""));
-      }
     } catch (error) {
-      await update("❌ Download failed.\n" + String(error.message || error).slice(0, 850));
+      console.error("[sara] " + String(error.message || error));
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(chat);
