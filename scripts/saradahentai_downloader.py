@@ -146,6 +146,7 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950})
+        ad_skipped = [False]
         def capture(request):
             value = request.url
             lower = value.lower()
@@ -154,10 +155,17 @@ def main() -> int:
                 kind = "hls"
             elif ".mpd" in lower:
                 kind = "dash"
-            elif request.resource_type == "media" and re.search(r"\.(mp4|webm)(?:[?#]|$)", lower):
+            elif request.resource_type == "media" and re.search(r"\\.(mp4|webm)(?:[?#]|$)", lower):
                 kind = "file"
             if kind and not any(item["url"] == value for item in media):
-                media.append({"url": value, "kind": kind})
+                try:
+                    request_headers = request.all_headers()
+                except Exception:
+                    request_headers = {}
+                media.append({
+                    "url": value, "kind": kind, "headers": request_headers,
+                    "captured_at": time.monotonic(), "after_skip": ad_skipped[0],
+                })
                 emit("STATUS:Detected video stream (" + kind + ").")
         context.on("request", capture)
         page = context.new_page()
@@ -196,44 +204,86 @@ def main() -> int:
         emit("STATUS:Detected " + content_type.upper() + ": " + base)
 
         if content_type == "video":
-            deadline = time.monotonic() + 35
-            next_click = 0
-            while time.monotonic() < deadline and not media:
-                now = time.monotonic()
-                if now >= next_click:
-                    try:
+            # Click Play, then allow the ad UI three seconds to expose Skip Ad.
+            play = page.locator(".fluid_initial_play").first
+            try:
+                if play.count() and play.is_visible():
+                    play.click(timeout=5000)
+                    emit("STATUS:Started the player; checking for an advertisement…")
+            except Exception:
+                pass
+
+            skip = page.locator(".skip_button .js-skipHref").first
+            skip_deadline = time.monotonic() + 3.0
+            while time.monotonic() < skip_deadline:
+                try:
+                    if skip.count() and skip.is_visible():
+                        skip.click(timeout=3000)
+                        ad_skipped[0] = True
+                        media.clear()  # discard an advert stream captured before skipping
+                        emit("STATUS:Skipped the advertisement; starting the actual video…")
+                        page.wait_for_timeout(700)
                         play = page.locator(".fluid_initial_play").first
-                        if play.count() and play.is_visible():
-                            play.click(timeout=1800)
-                            emit("STATUS:Started the video player…")
-                    except Exception:
-                        pass
-                    # If an advert exposes its normal Skip Ad control, use it.
-                    try:
-                        skip = page.locator(".skip_button .js-skipHref").first
-                        if skip.count() and skip.is_visible():
-                            skip.click(timeout=1800)
-                            emit("STATUS:Skipped the available player advertisement.")
-                            page.wait_for_timeout(700)
-                            try:
-                                play = page.locator(".fluid_initial_play").first
-                                if play.count() and play.is_visible():
-                                    play.click(timeout=1800)
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                    next_click = now + 1.0
-                page.wait_for_timeout(300)
+                        try:
+                            if play.count() and play.is_visible():
+                                play.click(timeout=3000)
+                        except Exception:
+                            pass
+                        break
+                except Exception:
+                    pass
+                page.wait_for_timeout(200)
+
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                try:
+                    if not ad_skipped[0] and skip.count() and skip.is_visible():
+                        skip.click(timeout=3000)
+                        ad_skipped[0] = True
+                        media.clear()
+                        emit("STATUS:Skipped the advertisement; starting the actual video…")
+                        page.wait_for_timeout(700)
+                        play = page.locator(".fluid_initial_play").first
+                        try:
+                            if play.count() and play.is_visible():
+                                play.click(timeout=3000)
+                        except Exception:
+                            pass
+                        continue
+                except Exception:
+                    pass
+                if media:
+                    post_ad = [item for item in media if item.get("after_skip")]
+                    if post_ad or not ad_skipped[0]:
+                        break
+                page.wait_for_timeout(250)
+
             cookies = context.cookies() if media else []
             browser.close()
             if not media:
-                raise RuntimeError("No playable MP4/HLS/DASH request was observed after using the visible player controls. The player may have changed or may not expose a downloadable stream.")
-            selected = media[0]
+                raise RuntimeError("No video stream request was captured after Play and the ad check. The player may have changed or may not expose a downloadable stream.")
+            post_ad = [item for item in media if item.get("after_skip")]
+            selected = post_ad[-1] if post_ad else media[-1]
             output = output_dir / (base + ".mp4")
-            emit("STATUS:Downloading the detected video stream…")
-            download_video(selected["url"], selected["kind"],
-                           scoped_headers(selected["url"], args.url, cookies), output)
+            emit("STATUS:Downloading the captured video request with its browser session headers…")
+            browser_headers = selected.get("headers") or {}
+            fallback_headers = scoped_headers(selected["url"], args.url, cookies)
+            header_lines = []
+            for name in ("user-agent", "referer", "origin", "cookie", "accept", "accept-language"):
+                value = browser_headers.get(name)
+                if value:
+                    header_lines.append(f"{name.title()}: {value}")
+            if not any(line.lower().startswith("user-agent:") for line in header_lines):
+                header_lines.append(f"User-Agent: {UA}")
+            if not any(line.lower().startswith("referer:") for line in header_lines):
+                header_lines.append(f"Referer: {args.url}")
+            if not any(line.lower().startswith("cookie:") for line in header_lines):
+                cookie_line = next((line for line in fallback_headers.splitlines()
+                                    if line.lower().startswith("cookie:")), None)
+                if cookie_line:
+                    header_lines.append(cookie_line)
+            headers = "\\r\\n".join(header_lines) + "\\r\\n"
+            download_video(selected["url"], selected["kind"], headers, output)
             emit("Saved:" + str(output))
             return 0
 
