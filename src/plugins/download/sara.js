@@ -48,6 +48,20 @@ export default {
         });
       });
 
+      const pictureUrl = output.split(/\r?\n/).find(line => line.startsWith("PICTURE_URL:"))?.slice(12).trim();
+      if (pictureUrl) {
+        const picture = new URL(pictureUrl);
+        if (picture.protocol !== "https:" || picture.hostname !== "cdn.saradahentai.com" || !/\\.(jpe?g|png|webp|gif)$/i.test(picture.pathname)) {
+          throw new Error("Downloader returned an invalid picture URL.");
+        }
+        const sent = await sock.sendMessage(chat, {
+          image: { url: pictureUrl },
+          caption: "✅ SaradaHentai picture"
+        }, { quoted: msg });
+        if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the picture upload.");
+        return;
+      }
+
       const directUrl = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
       if (directUrl) {
         const direct = new URL(directUrl);
