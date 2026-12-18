@@ -90,8 +90,11 @@ def discover(page_url, selected_quality=None):
     def capture_request(request):
         u = request.url
         low = u.lower()
+        # Direct files are not always classified as "media": some players
+        # fetch them through XHR/fetch or use signed URLs without an extension.
         kind = "hls" if ".m3u8" in low else ("dash" if ".mpd" in low else
-               ("file" if request.resource_type == "media" and any(x in low for x in (".mp4", ".webm")) else None))
+               ("file" if any(x in low for x in (".mp4", ".webm")) and
+                request.resource_type in ("media", "xhr", "fetch", "other") else None))
         if kind and u not in requests_seen:
             requests_seen.add(u)
             try:
@@ -122,12 +125,41 @@ def discover(page_url, selected_quality=None):
             request = response.request
             url = request.url
             low = url.lower()
-            if not (request.resource_type == "media" and any(x in low for x in (".mp4", ".webm"))):
+            headers = response.headers
+            content_type = (headers.get("content-type") or "").lower()
+            # Accept normal media requests plus player XHR/fetch responses.
+            # Some providers use signed URLs with no .mp4 extension, so MIME
+            # type is also used to identify the actual video response.
+            resource_type = request.resource_type
+            looks_like_video = (
+                any(x in low for x in (".mp4", ".webm")) or
+                content_type.startswith(("video/mp4", "video/webm"))
+            )
+            if resource_type not in ("media", "xhr", "fetch", "other") or not looks_like_video:
                 return
             status = response.status
             if status not in (200, 206):
                 browser_response_errors.append({"url": url, "status": status})
                 return
+            # Ensure the response itself becomes a candidate even when the
+            # request URL was a signed extensionless URL or classified oddly.
+            if url not in requests_seen:
+                requests_seen.add(url)
+                try:
+                    request_headers = request.all_headers()
+                except Exception:
+                    request_headers = dict(request.headers)
+                safe_request_headers = {
+                    key: value for key, value in request_headers.items()
+                    if key.lower() in {
+                        "user-agent", "accept", "accept-language", "referer",
+                        "origin", "authorization", "x-requested-with"
+                    }
+                }
+                candidates.append({
+                    "url": url, "kind": "file",
+                    "request_headers": safe_request_headers
+                })
             body = response.body()
             if not body:
                 return
