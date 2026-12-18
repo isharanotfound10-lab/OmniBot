@@ -23,7 +23,7 @@ function runSearch(query, screenshot) {
   });
 }
 function searchMenu(data) {
-  const menu = ["🔎 SaradaHentai — search results", "", ...data.results.map((r, i) => (i + 1) + ". " + r.title), "", "Reply to this message with a number to download the result.", "This selection expires in 20 minutes."].join("\\n");
+  const menu = ["🔎 SaradaHentai — search results", "", ...data.results.map((r, i) => (i + 1) + ". " + r.title), "", "Reply to this message with a number to download the result.", "This selection expires in 20 minutes."].join("\n");
   if (menu.length > 64000) throw new Error("Search results exceed WhatsApp message limit.");
   return menu;
 }
@@ -36,8 +36,56 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a SaradaHentai animation, comic, or picture gallery",
-  async execute({ args, reply, sock, chat, msg, config }) {
-    const url = extractUrl(args.join(" ").trim());
+  async execute(ctx) {
+    const { args, reply, sock, chat, msg, config } = ctx;
+    const input = args.join(" ").trim();
+    const fallback = keyFor(ctx);
+    const replyKey = sessionKey(ctx, fallback);
+    const current = pending.get(replyKey);
+
+    if (args[0]?.toLowerCase() === "reply") {
+      if (!current || Date.now() - current.createdAt > TTL) {
+        pending.delete(replyKey);
+        return reply("⌛ SaradaHentai selection expired. Search again.");
+      }
+      const answer = args.slice(1).join(" ").trim();
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number.");
+      const index = Number(answer) - 1;
+      if (index < 0 || index >= current.results.length) return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+      pending.delete(replyKey);
+      return this.execute({ ...ctx, args: [current.results[index].url] });
+    }
+
+    const url = extractUrl(input);
+    if (!url) {
+      if (!input) return reply("ℹ️ Usage: .sara <search words> or .sara <SaradaHentai URL>");
+      if (active.has(chat)) return reply("⏳ A SaradaHentai task is already running.");
+      active.add(chat);
+      const dir = await mkdtemp(path.join(config.tempDir, "sra-search-"));
+      let status;
+      try {
+        status = await reply("🔎 Searching SaradaHentai for: " + input);
+        const screenshotPath = path.join(dir, "sarada-results.png");
+        const data = await runSearch(input, screenshotPath);
+        if (!data.results?.length) {
+          if (status?.key) await sock.sendMessage(chat, { text: "❌ No SaradaHentai results found.", edit: status.key });
+          return;
+        }
+        const screenshot = await readFile(data.screenshot || screenshotPath);
+        await sock.sendMessage(chat, { image: screenshot, caption: "🔎 SaradaHentai — search screenshot" });
+        const prompt = await sock.sendMessage(chat, { text: searchMenu(data) });
+        if (status?.key) { try { await sock.sendMessage(chat, { delete: status.key }); } catch {} }
+        storeSession(pending, fallback, prompt?.key, { results: data.results, promptKey: prompt?.key, createdAt: Date.now() });
+      } catch (error) {
+        const message = "❌ SaradaHentai search failed.\n" + String(error.message || error).slice(0, 700);
+        if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
+        else await reply(message);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        active.delete(chat);
+      }
+      return;
+    }
     if (!url) return reply("ℹ️ Usage: .sara https://saradahentai.com/…");
 
     let parsed;
