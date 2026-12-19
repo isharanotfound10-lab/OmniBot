@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 SITE_HOSTS = {"hdporncomics.com", "www.hdporncomics.com"}
-IMAGE_HOSTS = {"im.hdporncomics.com", "hdporncomics.com", "www.hdporncomics.com"}
+IMAGE_HOSTS = {"im.hdporncomics.com", "l.hdporncomics.com", "hdporncomics.com", "www.hdporncomics.com"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 def safe_name(value):
