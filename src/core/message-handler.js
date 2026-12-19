@@ -70,6 +70,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/XAnime\s*[—-]\s*choose an episode/i, "xanimedl"],
           [/XAnime\s*[—-]\s*choose a quality/i, "xanimedl"],
           [/SaradaHentai\s*[—-]\s*search results/i, "sara"],
+          [/HentaiPRN\s*[—-]\s*search results/i, "hprn"],
           [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"],
           [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"]
         ];
