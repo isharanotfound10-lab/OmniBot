@@ -14,7 +14,7 @@ IMAGE_HOSTS = {"im.hdporncomics.com", "hdporncomics.com", "www.hdporncomics.com"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 def safe_name(value):
-    value = re.sub(r"\\s*[-|–—:]\\s*HDPornComics.*$", "", value or "", flags=re.I)
+    value = re.sub(r"\s*[-|–—:]\s*HDPornComics.*$", "", value or "", flags=re.I)
     value = "".join(ch if ch.isalnum() or ch in " ._'-()&" else " " for ch in value)
     return " ".join(value.split()).strip(" ._-")[:150] or "hdpc-comic"
 
@@ -70,7 +70,7 @@ def download(url, output_dir):
             counter = page.locator(".pswp__counter")
             try:
                 count_text = counter.inner_text(timeout=5000)
-                match = re.search(r"/\\s*(\\d+)", count_text)
+                match = re.search(r"/\s*(\d+)", count_text)
                 total = int(match.group(1)) if match else 0
             except Exception:
                 total = 0
