@@ -2,19 +2,18 @@
 import json
 import re
 import sys
-import time
 import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 BASE = "https://www.porn-comic.com/"
-ALLOWED_IMAGE_ROOT = "acgnngca.com"
+IMAGE_ROOT = "acgnngca.com"
 
 def clean_name(value):
-    value = re.sub(r'[<>:"/\\\\|?*\x00-\x1f]+', " ", value or "")
-    value = re.sub(r"\\s+", " ", value).strip(" .")
-    return (value[:150] or "porn-comic-gallery")
+    value = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", value or "")
+    value = re.sub(r"\s+", " ", value).strip(" .")
+    return value[:150] or "porn-comic-gallery"
 
 def valid_site_url(value):
     parsed = urlparse(value)
@@ -51,9 +50,9 @@ def search(query, screenshot_path):
             page.locator("#list").screenshot(path=screenshot_path)
             results = []
             for li in page.locator("#list > li").all():
-                anchor = li.locator('span a[href]').first
+                anchor = li.locator("span a[href]").first
                 if anchor.count() == 0:
-                    anchor = li.locator('a.thumb[href]').first
+                    anchor = li.locator("a.thumb[href]").first
                 if anchor.count() == 0:
                     continue
                 title = (anchor.inner_text() or anchor.get_attribute("title") or "").strip()
@@ -63,6 +62,13 @@ def search(query, screenshot_path):
             print(json.dumps({"results": results, "screenshot": screenshot_path, "search_url": page.url}, ensure_ascii=False))
         finally:
             browser.close()
+
+def page_url_for(base_url, number):
+    parsed = urlparse(base_url)
+    path = re.sub(r"-\d+\.html$", "", parsed.path)
+    if number > 1:
+        path = path[:-5] + f"-{number}.html"
+    return parsed._replace(path=path).geturl()
 
 def download_gallery(url, output_dir):
     if not valid_site_url(url):
@@ -79,14 +85,14 @@ def download_gallery(url, output_dir):
             page.locator("#pages").wait_for(state="attached", timeout=30000)
             title = (page.title() or "").split(" - ")[0].strip()
             if not title:
-                title = (page.locator("h1").first.inner_text() if page.locator("h1").count() else "porn-comic-gallery")
+                title = page.locator("h1").first.inner_text() if page.locator("h1").count() else "porn-comic-gallery"
             page_links = page.locator("#pages a[href]").evaluate_all("(els) => els.map(a => a.href)")
             page_numbers = [1]
             for href in page_links:
-                match = re.search(r"-(\\d+)\\.html(?:$|[?#])", href)
+                match = re.search(r"-(\d+)\.html(?:$|[?#])", href)
                 if match:
                     page_numbers.append(int(match.group(1)))
-                elif re.search(r"/(?:h|hentai|gif)/\\d+\\.html(?:$|[?#])", href):
+                elif re.search(r"/(?:h|hentai|gif)/\d+\.html(?:$|[?#])", href):
                     page_numbers.append(1)
             total = max(page_numbers)
             if total < 1 or total > 500:
@@ -94,20 +100,17 @@ def download_gallery(url, output_dir):
             images = []
             seen = set()
             for number in range(1, total + 1):
-                page_url = url if number == 1 else re.sub(r"-(?:\\d+)\\.html$", "", url) .replace(".html", f"-{number}.html")
-                if number == 1:
-                    page_url = url
-                page.goto(page_url, wait_until="domcontentloaded", timeout=60000)
+                page.goto(page_url_for(url, number), wait_until="domcontentloaded", timeout=60000)
                 image = page.locator("p.manga-picture img[src]").first
                 image.wait_for(state="attached", timeout=30000)
                 src = image.get_attribute("src") or image.get_attribute("data-src") or ""
                 if not src:
                     raise RuntimeError(f"Page {number}: manga image has no source URL.")
                 image_url = urljoin(page.url, src)
-                parsed = urlparse(image_url)
-                host = (parsed.hostname or "").lower()
-                if parsed.scheme != "https" or not (host == ALLOWED_IMAGE_ROOT or host.endswith("." + ALLOWED_IMAGE_ROOT)):
-                    raise RuntimeError(f"Page {number}: image host is not an approved porn-comic image host ({host}).")
+                parsed_image = urlparse(image_url)
+                host = (parsed_image.hostname or "").lower()
+                if parsed_image.scheme != "https" or not (host == IMAGE_ROOT or host.endswith("." + IMAGE_ROOT)):
+                    raise RuntimeError(f"Page {number}: image host is not an approved image host ({host}).")
                 if image_url not in seen:
                     seen.add(image_url)
                     images.append((number, image_url))
@@ -115,8 +118,7 @@ def download_gallery(url, output_dir):
 
             if not images:
                 raise RuntimeError("No manga page images were found.")
-            safe_title = clean_name(title)
-            zip_path = output / f"{safe_title}.zip"
+            zip_path = output / f"{clean_name(title)}.zip"
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
                 for index, (number, image_url) in enumerate(images, 1):
                     response = context.request.get(image_url, timeout=90000)
@@ -135,9 +137,9 @@ def download_gallery(url, output_dir):
             browser.close()
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "search" and len(sys.argv) == 4:
+    if len(sys.argv) == 4 and sys.argv[1] == "search":
         search(sys.argv[2], sys.argv[3])
-    elif len(sys.argv) >= 3 and len(sys.argv) == 3:
+    elif len(sys.argv) == 3:
         download_gallery(sys.argv[1], sys.argv[2])
     else:
         raise SystemExit("Usage: porn_comic.py search <query> <screenshot> OR <url> <output_dir>")
