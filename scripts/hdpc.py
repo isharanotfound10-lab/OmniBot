@@ -153,7 +153,13 @@ def download(url, output_dir):
         for index, target, error in pool.map(fetch_one, enumerate(images, 1)):
             if error: failures.append(f"{index}: {error}")
     downloaded = sorted(image_dir.glob("*"))
-    if not downloaded: raise RuntimeError("No gallery images could be downloaded.")
+    if not downloaded:
+        first_error = failures[0] if failures else "No image URLs were returned by the gallery."
+        hosts = sorted({urlparse(value).hostname or "invalid-url" for value in images})
+        raise RuntimeError(
+            f"No gallery images could be downloaded (found {len(images)} image URLs; "
+            f"hosts={hosts}; first error: {first_error})"
+        )
     archive = out / (base + ".zip")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for image in downloaded: zf.write(image, image.name)
