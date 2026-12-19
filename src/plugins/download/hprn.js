@@ -56,7 +56,6 @@ export default {
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (active.has(fallback)) return reply("⏳ Your HentaiPRN task is already running.");
       active.add(fallback);
-      const status = await reply("⏳ Opening selected HentaiPRN video…");
       try {
         const data = await runHelper("resolve", selected.url);
         const direct = new URL(data.url);
@@ -64,11 +63,9 @@ export default {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
         await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
-        if (status?.key) await sock.sendMessage(chat, { text: "✅ Direct video link sent to .dn.", edit: status.key });
       } catch (error) {
         const message = "❌ Could not extract the direct video link.\n" + String(error.message || error).slice(0, 700);
-        if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
-        else await reply(message);
+        await reply(message);
       } finally {
         pending.delete(replyKey);
         active.delete(fallback);
@@ -86,7 +83,6 @@ export default {
       }
       if (active.has(fallback)) return reply("⏳ Your HentaiPRN task is already running.");
       active.add(fallback);
-      const status = await reply("⏳ Extracting the direct video link…");
       try {
         const data = await runHelper("resolve", url);
         const direct = new URL(data.url);
@@ -94,11 +90,9 @@ export default {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
         await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
-        if (status?.key) await sock.sendMessage(chat, { text: "✅ Direct video link sent to .dn.", edit: status.key });
       } catch (error) {
         const message = "❌ HentaiPRN link extraction failed.\n" + String(error.message || error).slice(0, 700);
-        if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
-        else await reply(message);
+        await reply(message);
       } finally { active.delete(fallback); }
       return;
     }
