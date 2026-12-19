@@ -54,7 +54,7 @@ def main():
                 if not valid_page_url(args.input):
                     raise ValueError("Only HTTPS HentaiPRN video-page URLs are accepted.")
                 page.goto(args.input, wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_selector("video#example-player source[src]", timeout=30000)
+                page.wait_for_selector("video#example-player source[src]", state="attached", timeout=30000)
                 sources = page.locator("video#example-player source[src]").evaluate_all("""nodes => nodes.map(node => ({
                     url: node.src || node.getAttribute("src") || "",
                     quality: node.getAttribute("title") || ""
