@@ -106,8 +106,8 @@ export default {
     if (active.has(fallback)) return reply("⏳ Your HentaiPRN search is already running.");
     active.add(fallback);
     const workDir = await mkdtemp(path.join(config.tempDir, "hprn-search-"));
+    let status;
     try {
-      let status;
       try { status = await reply("🔎 Searching HentaiPRN for: " + input); } catch {}
       const screenshotPath = path.join(workDir, "hentaiprn-results.png");
       const data = await runHelper("search", input, screenshotPath);
