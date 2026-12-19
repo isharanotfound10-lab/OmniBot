@@ -36,7 +36,7 @@ def search(query, screenshot):
                 debug_path = shot.with_name("hdpc-search-debug.png")
                 page.screenshot(path=str(debug_path), full_page=True)
                 title = page.title()
-                body = re.sub(r"\\s+", " ", page.locator("body").inner_text(timeout=5000) if page.locator("body").count() else "")[:1200]
+                body = re.sub(r"\s+", " ", page.locator("body").inner_text(timeout=5000) if page.locator("body").count() else "")[:1200]
                 status = response.status if response else "no response"
                 raise RuntimeError(f"Search page did not contain #all-posts (HTTP {status}, title={title!r}, url={page.url!r}, body={body!r}, screenshot={debug_path})") from exc
             page.wait_for_timeout(1200)
