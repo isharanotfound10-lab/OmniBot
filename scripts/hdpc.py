@@ -27,8 +27,18 @@ def search(query, screenshot):
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950})
         page = context.new_page()
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_selector("#all-posts", timeout=30000)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            # The site can attach its results grid before it becomes visible.
+            # Waiting for Playwright's default visible state caused false timeouts.
+            try:
+                page.wait_for_selector("#all-posts", state="attached", timeout=30000)
+            except Exception as exc:
+                debug_path = shot.with_name("hdpc-search-debug.png")
+                page.screenshot(path=str(debug_path), full_page=True)
+                title = page.title()
+                body = re.sub(r"\\s+", " ", page.locator("body").inner_text(timeout=5000) if page.locator("body").count() else "")[:1200]
+                status = response.status if response else "no response"
+                raise RuntimeError(f"Search page did not contain #all-posts (HTTP {status}, title={title!r}, url={page.url!r}, body={body!r}, screenshot={debug_path})") from exc
             page.wait_for_timeout(1200)
             rows = page.locator("#all-posts .post").evaluate_all("""cards => cards.map(card => {
               const a = card.querySelector('.comic-image a[href]');
@@ -42,7 +52,12 @@ def search(query, screenshot):
                 if parsed.scheme == "https" and parsed.hostname in SITE_HOSTS and item["url"] not in seen:
                     seen.add(item["url"])
                     results.append(item)
-            page.locator("#all-posts").screenshot(path=str(shot), animations="disabled")
+            grid = page.locator("#all-posts")
+            if grid.is_visible():
+                grid.screenshot(path=str(shot), animations="disabled")
+            else:
+                # Keep a useful capture even if the grid is attached but CSS-hidden.
+                page.screenshot(path=str(shot), full_page=True)
             print(json.dumps({"screenshot": str(shot), "results": results[:15]}, ensure_ascii=False))
         finally:
             context.close()
