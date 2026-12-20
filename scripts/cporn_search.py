@@ -13,7 +13,10 @@ CONTAINER = "#list_videos_videos_list_search_result_items"
 CARD = ".item.thumb"
 
 def slugify(value):
-    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", value.lower())).strip("-")
+    normalized = " ".join(value.lower().split())
+    if normalized == "step sis":
+        return "step-sister"
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", normalized)).strip("-")
 
 def main():
     parser = argparse.ArgumentParser()
