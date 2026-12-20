@@ -33,19 +33,16 @@ function runFastDownload(url, outputDir, referer) {
     const args = [fastDownloader, url, "-o", outputDir, "--connections", "32"];
     if (referer) args.push("--referer", referer);
     const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "", result = null;
-    child.stdout.on("data", chunk => {
-      const value = chunk.toString();
-      stdout += value;
-      for (const line of value.split(/[\\r\\n]+/)) {
-        if (line.startsWith("RESULT:")) {
-          try { result = JSON.parse(line.slice(7)); } catch {}
-        }
-      }
-    });
-    child.stderr.on("data", chunk => stderr += chunk.toString());
+    let stdout = "", stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", reject);
     child.on("close", code => {
+      const resultLine = stdout.split(/[\\r\\n]+/).find(line => line.startsWith("RESULT:"));
+      let result = null;
+      if (resultLine) {
+        try { result = JSON.parse(resultLine.slice(7)); } catch {}
+      }
       if (code !== 0 || !result?.path) {
         return reject(new Error((stderr || stdout || "Fast downloader did not return a saved file.").trim().slice(-1000)));
       }
