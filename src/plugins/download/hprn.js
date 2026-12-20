@@ -105,18 +105,32 @@ export default {
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (active.has(fallback)) return reply("⏳ Your HentaiPRN task is already running.");
       active.add(fallback);
-      let processMessage = await sock.sendMessage(chat, { text: "⏳ HentaiPRN — preparing your selected video…" });
+      let processMessage = await sock.sendMessage(chat, { text: "🔎 HentaiPRN — extracting the direct video source…" });
       await deleteMessage(sock, chat, msg?.key);
-      let progressQueue = Promise.resolve();
-      const updateProgress = text => {
-        progressQueue = progressQueue.then(async () => {
-          await deleteMessage(sock, chat, processMessage?.key);
-          processMessage = await sock.sendMessage(chat, { text });
-        }).catch(error => {
-          console.error("HentaiPRN progress message update failed:", error);
-        });
-        return progressQueue;
+      let latestProgressText = "";
+      let lastRenderedText = "🔎 HentaiPRN — extracting the direct video source…";
+      let progressBusy = false;
+      const renderProgress = async text => {
+        if (!processMessage?.key || progressBusy) return;
+        progressBusy = true;
+        try {
+          await sock.sendMessage(chat, { text, edit: processMessage.key });
+          lastRenderedText = text;
+        } catch (error) {
+          console.error("HentaiPRN progress edit failed:", error);
+        } finally {
+          progressBusy = false;
+        }
       };
+      const updateProgress = text => {
+        latestProgressText = text;
+        return Promise.resolve();
+      };
+      const progressTimer = setInterval(() => {
+        if (latestProgressText && latestProgressText !== lastRenderedText) {
+          void renderProgress(latestProgressText);
+        }
+      }, 5000);
       let sentSuccessfully = false;
       try {
         await updateProgress("🔎 HentaiPRN — extracting the direct video source…");
@@ -139,8 +153,8 @@ export default {
           });
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
-          await progressQueue;
-          await updateProgress("📤 HentaiPRN — download complete. Uploading file to WhatsApp…");
+          clearInterval(progressTimer);
+          await renderProgress("📤 HentaiPRN — download complete. Uploading file to WhatsApp…");
           const sent = await sock.sendMessage(chat, {
             document: { url: downloaded.path },
             mimetype: "video/mp4",
@@ -153,9 +167,10 @@ export default {
           await rm(workDir, { recursive: true, force: true });
         }
       } catch (error) {
-        await updateProgress("❌ HentaiPRN download failed.\n" + String(error.message || error).slice(0, 700));
+        clearInterval(progressTimer);
+        await renderProgress("❌ HentaiPRN download failed.\n" + String(error.message || error).slice(0, 700));
       } finally {
-        await progressQueue;
+        clearInterval(progressTimer);
         active.delete(fallback);
         if (sentSuccessfully) await deleteMessage(sock, chat, processMessage?.key);
       }
