@@ -73,16 +73,16 @@ def main():
             snapshot = page.evaluate("""() => {
                 const clone = document.documentElement.cloneNode(true);
                 clone.querySelectorAll('input, textarea, select').forEach(el => {
-                    if (el.hasAttribute('value')) el.setAttribute('value', '[REDACTED]');
+                    el.removeAttribute('value');
                     if (el.tagName === 'TEXTAREA') el.textContent = '[REDACTED]';
                     if (el.tagName === 'SELECT') {
-                        el.querySelectorAll('option').forEach(option => {
-                            if (option.selected) option.setAttribute('selected', 'selected');
-                        });
+                        el.querySelectorAll('option').forEach(option => option.removeAttribute('selected'));
                     }
-                    el.removeAttribute('value');
                 });
-                const elements = Array.from(document.querySelectorAll('*')).map((el, index) => ({
+                const liveElements = Array.from(document.querySelectorAll('*'));
+                const safeElements = Array.from(clone.querySelectorAll('*'));
+                const elements = liveElements.map((el, index) => ({
+
                     index: index + 1,
                     tag: el.tagName.toLowerCase(),
                     id: el.id || '',
@@ -91,8 +91,10 @@ def main():
                         out[attr.name] = /^(value|srcdoc)$/i.test(attr.name) ? '[REDACTED]' : attr.value;
                         return out;
                     }, {}),
-                    text: (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 500),
-                    outerHTML: el.outerHTML.slice(0, 12000)
+                    text: /^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)
+                        ? '[FORM VALUE REDACTED]'
+                        : (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 500),
+                    outerHTML: (safeElements[index]?.outerHTML || '').slice(0, 12000)
                 }));
                 return {
                     title: document.title,
