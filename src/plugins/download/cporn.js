@@ -1,0 +1,211 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { sessionKey, storeSession } from "../../core/reply-session.js";
+
+const searchScript = fileURLToPath(new URL("../../../scripts/cporn_search.py", import.meta.url));
+const extractScript = fileURLToPath(new URL("../../../scripts/cporn_extract.py", import.meta.url));
+const directDownloader = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
+const pending = new Map();
+const active = new Set();
+const TTL = 20 * 60 * 1000;
+const MAX_UPLOAD_BYTES = 2_000_000_000;
+const fallbackKey = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
+
+function runProcess(command, args, onLine) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", buffer = "";
+    child.stdout.on("data", chunk => {
+      const value = chunk.toString();
+      stdout += value;
+      buffer += value;
+      const lines = buffer.split(/[\r\n]+/);
+      buffer = lines.pop() || "";
+      for (const line of lines) onLine?.(line);
+    });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => code === 0
+      ? resolve(stdout)
+      : reject(new Error((stderr || stdout || command + " failed with code " + code).trim().slice(-1100))));
+  });
+}
+
+async function removeMessage(sock, chat, key) {
+  if (key) try { await sock.sendMessage(chat, { delete: key }); } catch {}
+}
+
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value, index = 0;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index++; }
+  return size.toFixed(index ? 1 : 0) + " " + units[index];
+}
+
+function extractUrl(input) {
+  return (input.match(/https?:\/\/[^\s<>\]]+/i)?.[0] || "").replace(/[),.]+$/, "");
+}
+
+function menu(data) {
+  return [
+    "🔎 CPORN — search results",
+    "",
+    ...data.results.map((item, index) => (index + 1) + ". " + item.title + (item.duration ? " [" + item.duration + "]" : "")),
+    "",
+    "Reply to this message with a result number to download it.",
+    "Selection expires after 20 minutes."
+  ].join("\n");
+}
+
+async function search(query, screenshot) {
+  const output = await runProcess("python3", [searchScript, query, screenshot]);
+  try { return JSON.parse(output); }
+  catch { throw new Error("CPORN search returned invalid JSON."); }
+}
+
+async function extractDirectUrl(url) {
+  const output = await runProcess("python3", [extractScript, url]);
+  const value = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
+  if (!value) throw new Error("The player did not return a direct video URL.");
+  return value;
+}
+
+async function downloadDirect(url, referer, outputDir, onProgress) {
+  let result = null;
+  const args = [directDownloader, url, "-o", outputDir, "--connections", "128", "--referer", referer];
+  await runProcess("python3", args, line => {
+    if (line.startsWith("PROGRESS:")) {
+      const [, percent, done, total] = line.split(":");
+      onProgress?.(Number(percent), Number(done), Number(total));
+    } else if (line.startsWith("RESULT:")) {
+      try { result = JSON.parse(line.slice(7)); } catch {}
+    } else if (line.startsWith("BROWSER_FALLBACK:")) {
+      onProgress?.(-1, 0, 0);
+    }
+  });
+  if (!result?.path) throw new Error("The direct downloader did not return a saved file.");
+  return result;
+}
+
+export default {
+  name: "cporn",
+  aliases: [],
+  category: "download",
+  description: "Search CartoonPorn videos and download a selected video",
+  async execute(ctx) {
+    const { args, reply, sock, chat, msg, config } = ctx;
+    const input = args.join(" ").trim();
+    const stateKey = sessionKey(ctx, fallbackKey(ctx));
+    const current = pending.get(stateKey);
+
+    if (args[0]?.toLowerCase() === "reply") {
+      if (!current || Date.now() - current.createdAt > TTL) {
+        pending.delete(stateKey);
+        return reply("⌛ CPORN search selection expired. Search again.");
+      }
+      const answer = args.slice(1).join(" ").trim();
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number.");
+      const index = Number(answer) - 1;
+      if (index < 0 || index >= current.results.length) {
+        return reply("❌ Choose a result from 1 to " + current.results.length + ".");
+      }
+      return this.execute({ ...ctx, args: [current.results[index].url], _cpornSelection: true });
+    }
+
+    const url = extractUrl(input);
+    if (!url) {
+      if (!input) return reply("ℹ️ Usage: .cporn <search words> or .cporn <CartoonPorn video URL>");
+      const key = fallbackKey(ctx);
+      if (active.has(key)) return reply("⏳ A CPORN task is already running for you.");
+      active.add(key);
+      const workDir = await mkdtemp(path.join(config.tempDir, "cporn-search-"));
+      let status;
+      try {
+        status = await reply("🔎 CPORN — searching for: " + input);
+        const screenshotPath = path.join(workDir, "cporn-results.png");
+        const data = await search(input, screenshotPath);
+        if (!data.results?.length) {
+          if (status?.key) await sock.sendMessage(chat, { text: "❌ No CPORN results found.", edit: status.key });
+          return;
+        }
+        const screenshot = await readFile(data.screenshot || screenshotPath);
+        await sock.sendMessage(chat, { image: screenshot, caption: "🔎 CPORN — fully loaded search results" });
+        const prompt = await sock.sendMessage(chat, { text: menu(data) });
+        if (status?.key) await removeMessage(sock, chat, status.key);
+        storeSession(pending, key, prompt?.key, { query: input, results: data.results, createdAt: Date.now() });
+      } catch (error) {
+        const message = "❌ CPORN search failed.\n" + String(error.message || error).slice(0, 750);
+        if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
+        else await reply(message);
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+        active.delete(key);
+      }
+      return;
+    }
+
+    let parsed;
+    try { parsed = new URL(url); } catch { return reply("❌ Please provide a valid CartoonPorn video URL."); }
+    if (parsed.protocol !== "https:" || !["www.cartoonporn.com", "cartoonporn.com"].includes(parsed.hostname) || parsed.pathname === "/") {
+      return reply("❌ Only HTTPS CartoonPorn video-page URLs are supported.");
+    }
+
+    const key = fallbackKey(ctx);
+    if (active.has(key)) return reply("⏳ A CPORN download is already running for you.");
+    active.add(key);
+    const workDir = await mkdtemp(path.join(config.tempDir, "cporn-download-"));
+    const selected = Boolean(ctx._cpornSelection);
+    let statusKey = null;
+    let lastProgressAt = 0;
+    try {
+      const status = await reply("🎬 CPORN — opening selected video…");
+      statusKey = status?.key;
+      if (selected) await removeMessage(sock, chat, msg?.key);
+
+      const directUrl = await extractDirectUrl(url);
+      await editStatus("⬇️ CPORN — direct video source found. Starting download…");
+      let lastPercent = -1;
+      const downloaded = await downloadDirect(directUrl, url, workDir, (percent, done, total) => {
+        const now = Date.now();
+        if (percent === -1) {
+          if (now - lastProgressAt > 5000) {
+            lastProgressAt = now;
+            void editStatus("🌐 CPORN — retrying download with Chromium…");
+          }
+          return;
+        }
+        if (total > 0 && (percent === 100 || percent >= lastPercent + 3) && now - lastProgressAt > 2500) {
+          lastPercent = percent;
+          lastProgressAt = now;
+          void editStatus("⬇️ CPORN — downloading " + percent + "% (" + formatBytes(done) + " / " + formatBytes(total) + ")");
+        }
+      });
+      const info = await stat(downloaded.path);
+      if (!info.size || info.size !== downloaded.size || info.size > MAX_UPLOAD_BYTES) {
+        throw new Error("Downloaded video is empty, inconsistent, or exceeds WhatsApp's 2 GB upload limit.");
+      }
+      await editStatus("📤 CPORN — download complete. Uploading to WhatsApp…");
+      const sent = await sock.sendMessage(chat, {
+        document: { url: downloaded.path },
+        mimetype: downloaded.mimetype || "video/mp4",
+        fileName: downloaded.filename,
+        caption: "✅ " + downloaded.filename
+      });
+      if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video upload.");
+      await editStatus("✅ CPORN video sent successfully.");
+    } catch (error) {
+      await editStatus("❌ CPORN download failed.\n" + String(error.message || error).slice(0, 850));
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+      active.delete(key);
+    }
+
+    async function editStatus(text) {
+      if (!statusKey) return;
+      try { await sock.sendMessage(chat, { text, edit: statusKey }); } catch {}
+    }
+  }
+};
