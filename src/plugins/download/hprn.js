@@ -38,7 +38,7 @@ function runFastDownload(url, outputDir, referer) {
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", reject);
     child.on("close", code => {
-      const resultLine = stdout.split(/[\\r\\n]+/).find(line => line.startsWith("RESULT:"));
+      const resultLine = stdout.split(/[\r\n]+/).find(line => line.startsWith("RESULT:"));
       let result = null;
       if (resultLine) {
         try { result = JSON.parse(resultLine.slice(7)); } catch {}
