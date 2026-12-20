@@ -33,7 +33,7 @@ function runFastDownload(url, outputDir, referer, onProgress) {
       const value = chunk.toString();
       stdout += value;
       buffer += value;
-      const lines = buffer.split(/[\\r\\n]+/);
+      const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
         if (line.startsWith("PROGRESS:")) {
@@ -45,7 +45,7 @@ function runFastDownload(url, outputDir, referer, onProgress) {
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", reject);
     child.on("close", code => {
-      const resultLine = stdout.split(/[\\r\\n]+/).find(line => line.startsWith("RESULT:"));
+      const resultLine = stdout.split(/[\r\n]+/).find(line => line.startsWith("RESULT:"));
       let result = null;
       if (resultLine) { try { result = JSON.parse(resultLine.slice(7)); } catch {} }
       if (code !== 0 || !result?.path) {
@@ -74,7 +74,7 @@ function searchMenu(data, pageNumber = 1) {
   if (menu.length > 64000) throw new Error("Search results exceed WhatsApp message limit.");
   return menu;
 }
-const extractUrl = input => (input.match(/https?:\\/\\/[^\\s<>]+/i)?.[0] || "").replace(/[),.]+$/, "");
+const extractUrl = input => (input.match(/https?:\/\/[^\s<>]+/i)?.[0] || "").replace(/[),.]+$/, "");
 const active = new Set();
 const MAX_UPLOAD_BYTES = 2_000_000_000;
 
@@ -114,13 +114,13 @@ export default {
           if (status?.key) await deleteMessage(sock, chat, status.key);
           storeSession(pending, fallback, prompt?.key, { query: current.query, results: data.results, page: 2, createdAt: Date.now() });
         } catch (error) {
-          const message = "❌ Could not load SaradaHentai page 2.\\n" + String(error.message || error).slice(0, 700);
+          const message = "❌ Could not load SaradaHentai page 2.\n" + String(error.message || error).slice(0, 700);
           if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
           else await reply(message);
         } finally { await rm(dir, { recursive: true, force: true }); }
         return;
       }
-      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a result number.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number.");
       const number = Number(answer);
       const index = number - ((current.page - 1) * 15) - 1;
       if (index < 0 || index >= current.results.length) return reply("❌ Choose a result number shown in the quoted SaradaHentai menu.");
@@ -150,7 +150,7 @@ export default {
         if (status?.key) await deleteMessage(sock, chat, status.key);
         storeSession(pending, fallback, prompt?.key, { query: input, results: data.results, page: 1, promptKey: prompt?.key, createdAt: Date.now() });
       } catch (error) {
-        const message = "❌ SaradaHentai search failed.\\n" + String(error.message || error).slice(0, 700);
+        const message = "❌ SaradaHentai search failed.\n" + String(error.message || error).slice(0, 700);
         if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
         else await reply(message);
       } finally {
@@ -207,7 +207,7 @@ export default {
         child.stdout.on("data", chunk => {
           stdout += chunk.toString();
           pendingOutput += chunk.toString();
-          const lines = pendingOutput.split(/[\\r\\n]+/);
+          const lines = pendingOutput.split(/[\r\n]+/);
           pendingOutput = lines.pop() || "";
         });
         child.stderr.on("data", chunk => { stderr += chunk.toString(); });
@@ -218,10 +218,10 @@ export default {
         });
       });
 
-      const pictureUrl = output.split(/\\r?\\n/).find(line => line.startsWith("PICTURE_URL:"))?.slice(12).trim();
+      const pictureUrl = output.split(/\r?\n/).find(line => line.startsWith("PICTURE_URL:"))?.slice(12).trim();
       if (pictureUrl) {
         const picture = new URL(pictureUrl);
-        if (picture.protocol !== "https:" || picture.hostname !== "cdn.saradahentai.com" || !/\\.(jpe?g|png|webp|gif)$/i.test(picture.pathname)) {
+        if (picture.protocol !== "https:" || picture.hostname !== "cdn.saradahentai.com" || !/\.(jpe?g|png|webp|gif)$/i.test(picture.pathname)) {
           throw new Error("Downloader returned an invalid picture URL.");
         }
         const sent = await sock.sendMessage(chat, {
@@ -233,7 +233,7 @@ export default {
         return;
       }
 
-      const directUrl = output.split(/\\r?\\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
+      const directUrl = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
       if (directUrl) {
         const direct = new URL(directUrl);
         if (direct.protocol !== "https:" || direct.hostname !== "cdn.saradahentai.com" || !direct.pathname.toLowerCase().endsWith(".mp4")) {
@@ -270,8 +270,8 @@ export default {
         return;
       }
 
-      const videoPath = output.split(/\\r?\\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
-      const zipPath = output.split(/\\r?\\n/).find(line => line.startsWith("ZIP:"))?.slice(4).trim();
+      const videoPath = output.split(/\r?\n/).find(line => line.startsWith("RESULT:"))?.slice(7).trim();
+      const zipPath = output.split(/\r?\n/).find(line => line.startsWith("ZIP:"))?.slice(4).trim();
       const resultPath = videoPath || zipPath;
       if (!resultPath) throw new Error("Downloader completed without returning an MP4 or ZIP.");
 
@@ -298,9 +298,9 @@ export default {
       console.error("[sara] " + message);
       if (processMessage?.key) {
         clearInterval(progressTimer);
-        await renderProgress("❌ SaradaHentai download failed.\\n" + message.slice(0, 700));
+        await renderProgress("❌ SaradaHentai download failed.\n" + message.slice(0, 700));
       } else {
-        try { await reply("❌ SaradaHentai download failed.\\n" + message.slice(0, 900)); } catch {}
+        try { await reply("❌ SaradaHentai download failed.\n" + message.slice(0, 900)); } catch {}
       }
     } finally {
       if (progressTimer) clearInterval(progressTimer);
