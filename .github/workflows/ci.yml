@@ -1,7 +1,7 @@
 name: OmniBot CI
 on:
   push:
-    branches: [main, "feature/**", "hitomi-partial-retry", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search", "Production-Session", "jav.guru-download", "copy-elements"]
+    branches: [main, "feature/**", "hitomi-partial-retry", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search", "Production-Session", "jav.guru-download", "copy-elements", "cporn-main-sync"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - name: Syntax check
         run: npm run check
       - name: Python downloader syntax check
-        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py scripts/hentai2read_search.py scripts/rule34video_search.py scripts/rule34video_artist_gallery.py scripts/direct_file_downloader.py scripts/hentaifox_common.py scripts/hentaifox_search.py scripts/hentaifox_downloader.py scripts/universal_site_engine.py scripts/hentaigasm_engine.py scripts/website_screenshot.py scripts/copy_elements.py scripts/javhd_downloader.py scripts/javhd_search.py scripts/jav_guru_downloader.py scripts/jav_guru_search.py scripts/sra_downloader.py
+        run: python -m py_compile scripts/hentai2read_downloader.py scripts/allporncomic_downloader.py scripts/rule34video_downloader.py scripts/hitomi_downloader.py scripts/xanime_downloader.py scripts/xanime_search.py scripts/hentai2read_search.py scripts/rule34video_search.py scripts/rule34video_artist_gallery.py scripts/direct_file_downloader.py scripts/hentaifox_common.py scripts/hentaifox_search.py scripts/hentaifox_downloader.py scripts/universal_site_engine.py scripts/hentaigasm_engine.py scripts/website_screenshot.py scripts/copy_elements.py scripts/cporn_search.py scripts/cporn_extract.py scripts/javhd_downloader.py scripts/javhd_search.py scripts/jav_guru_downloader.py scripts/jav_guru_search.py scripts/sra_downloader.py
       - name: Python direct downloader unit tests
         run: python -m unittest discover -s tests -p 'test_direct_file_downloader.py' && python -m unittest discover -s tests -p 'test_hentaifox.py' && python -m unittest discover -s tests -p 'test_hentaigasm.py'
       - name: Unit tests
