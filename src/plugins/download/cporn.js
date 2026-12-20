@@ -94,7 +94,7 @@ export default {
   name: "cporn",
   aliases: [],
   category: "download",
-  description: "Search NewSite videos and download a selected video",
+  description: "Search CartoonPorn videos and download a selected video",
   async execute(ctx) {
     const { args, reply, sock, chat, msg, config } = ctx;
     const input = args.join(" ").trim();
@@ -117,7 +117,7 @@ export default {
 
     const url = extractUrl(input);
     if (!url) {
-      if (!input) return reply("ℹ️ Usage: .cporn <search words> or .cporn <NewSite video URL>");
+      if (!input) return reply("ℹ️ Usage: .cporn <search words> or .cporn <CartoonPorn video URL>");
       const key = fallbackKey(ctx);
       if (active.has(key)) return reply("⏳ A CPORN task is already running for you.");
       active.add(key);
@@ -148,9 +148,9 @@ export default {
     }
 
     let parsed;
-    try { parsed = new URL(url); } catch { return reply("❌ Please provide a valid NewSite video URL."); }
-    if (parsed.protocol !== "https:" || !["www.newsite.com", "newsite.com"].includes(parsed.hostname) || parsed.pathname === "/") {
-      return reply("❌ Only HTTPS NewSite video-page URLs are supported.");
+    try { parsed = new URL(url); } catch { return reply("❌ Please provide a valid CartoonPorn video URL."); }
+    if (parsed.protocol !== "https:" || !["www.cartoonporn.com", "cartoonporn.com"].includes(parsed.hostname) || parsed.pathname === "/") {
+      return reply("❌ Only HTTPS CartoonPorn video-page URLs are supported.");
     }
 
     const key = fallbackKey(ctx);
