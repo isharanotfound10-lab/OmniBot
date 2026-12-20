@@ -184,7 +184,10 @@ export default {
         lastRenderedText = text;
       } catch (error) {
         console.error("[sara] Progress edit failed:", error?.message || error);
-      } finally { progressBusy = false; }
+      } finally {
+        progressBusy = false;
+        if (latestProgressText && latestProgressText !== lastRenderedText) void renderProgress(latestProgressText);
+      }
     };
     const updateProgress = text => { latestProgressText = text; };
 
