@@ -13,8 +13,10 @@ def is_media_url(value):
         return False
     parsed = urlparse(value)
     path = parsed.path.lower()
-    return parsed.scheme in ("https", "http") and (
-        "/get_file/" in path or path.endswith((".mp4", ".m3u8", ".webm"))
+    return (
+        parsed.scheme in ("https", "http")
+        and parsed.hostname in ALLOWED_PAGE_HOSTS
+        and ("/get_file/" in path or path.endswith((".mp4", ".m3u8", ".webm")))
     )
 
 
@@ -37,6 +39,22 @@ def main():
         page.set_default_timeout(20000)
         requested_media = []
 
+        # Close ad popups immediately and prevent the main tab from being
+        # redirected away from CartoonPorn. Ordinary third-party page assets
+        # are left alone so the player can still load.
+        page.on("popup", lambda popup: popup.close())
+
+        def guard_navigation(route):
+            request = route.request
+            if request.is_navigation_request() and request.frame == page.main_frame:
+                host = urlparse(request.url).hostname
+                if host not in ALLOWED_PAGE_HOSTS:
+                    route.abort()
+                    return
+            route.continue_()
+
+        page.route("**/*", guard_navigation)
+
         def remember_request(request):
             if is_media_url(request.url) and request.url not in requested_media:
                 requested_media.append(request.url)
@@ -51,7 +69,7 @@ def main():
             # entry label. Click only that named button when it is visible.
             entry_button = page.get_by_role(
                 "button",
-                name=re.compile(r"Continue with age verification", re.I),
+                name=re.compile(r"enter the site", re.I),
             )
             try:
                 entry_button.first.wait_for(state="visible", timeout=5000)
