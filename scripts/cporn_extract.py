@@ -46,6 +46,21 @@ def main():
 
         try:
             page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+
+            # Some pages show a non-age-gate welcome overlay with this exact
+            # entry label. Click only that named button when it is visible.
+            entry_button = page.get_by_role(
+                "button",
+                name=re.compile(r"^Enter the site for funny videos$", re.I),
+            )
+            try:
+                entry_button.first.wait_for(state="visible", timeout=5000)
+                entry_button.first.click(timeout=5000)
+                page.wait_for_timeout(1000)
+            except Exception:
+                # The entry overlay is optional; continue if it is absent.
+                pass
+
             player = page.locator("#kt_player")
             player.wait_for(state="attached", timeout=45000)
 
