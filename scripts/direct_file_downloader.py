@@ -24,7 +24,7 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
               "AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/131.0.0.0 Safari/537.36")
 MEDIA_EXTENSIONS = {".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac", ".zip", ".rar", ".7z", ".pdf"}
-MAX_CONNECTIONS = 32
+MAX_CONNECTIONS = 128
 CHUNK_BYTES = 8 * 1024 * 1024
 PRINT_LOCK = threading.Lock()
 
@@ -630,7 +630,7 @@ def main() -> int:
     parser.add_argument("--referer", help="Optional public source-page URL sent as the HTTP Referer")
     args = parser.parse_args()
     if not 1 <= args.connections <= MAX_CONNECTIONS:
-        parser.error("--connections must be between 1 and 32")
+        parser.error("--connections must be between 1 and 128")
     try:
         result = download_with_fallback(args.url, Path(args.output), args.connections, args.referer)
         print("RESULT:" + json.dumps(result, ensure_ascii=False), flush=True)
