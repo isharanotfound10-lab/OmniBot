@@ -68,9 +68,8 @@ function formatBytes(value) {
   while (size >= 1024 && index < units.length - 1) { size /= 1024; index++; }
   return size.toFixed(index === 0 ? 0 : 1) + " " + units[index];
 }
-function searchMenu(data, pageNumber = 1) {
-  const offset = (pageNumber - 1) * 15;
-  const menu = ["🔎 SaradaHentai — search results (page " + pageNumber + ")", "", ...data.results.map((r, i) => (offset + i + 1) + ". " + r.title), "", "Reply with a result number to download it.", pageNumber === 1 ? "Reply 16 for the next page." : "Choose a number from 16–30.", "Selection stays active for 20 minutes."].join("\n");
+function searchMenu(data, pageNumber = 1, offset = 0) {
+  const menu = ["🔎 SaradaHentai — search results (page " + pageNumber + ")", "", ...data.results.map((r, i) => (offset + i + 1) + ". " + r.title), "", "Reply with a result number to download it.", pageNumber === 1 ? "Reply with next for the next page." : "Choose a result number from this page.", "Selection stays active for 20 minutes."].join("\n");
   if (menu.length > 64000) throw new Error("Search results exceed WhatsApp message limit.");
   return menu;
 }
@@ -96,7 +95,7 @@ export default {
         return reply("⌛ SaradaHentai search expired after 20 minutes. Search again.");
       }
       const answer = args.slice(1).join(" ").trim().toLowerCase();
-      if (answer === "next" || answer === "next page" || (answer === "16" && current.page === 1)) {
+      if (answer === "next" || answer === "next page") {
         if (current.page >= 2) return reply("❌ There are no more configured SaradaHentai result pages.");
         const dir = await mkdtemp(path.join(config.tempDir, "sra-search-page-"));
         let status;
@@ -110,9 +109,9 @@ export default {
           }
           const screenshot = await readFile(data.screenshot || screenshotPath);
           await sock.sendMessage(chat, { image: screenshot, caption: "🔎 SaradaHentai — search page 2" });
-          const prompt = await sock.sendMessage(chat, { text: searchMenu(data, 2) });
+          const prompt = await sock.sendMessage(chat, { text: searchMenu(data, 2, (current.offset || 0) + current.results.length) });
           if (status?.key) await deleteMessage(sock, chat, status.key);
-          storeSession(pending, fallback, prompt?.key, { query: current.query, results: data.results, page: 2, createdAt: Date.now() });
+          storeSession(pending, fallback, prompt?.key, { query: current.query, results: data.results, page: 2, offset: (current.offset || 0) + current.results.length, createdAt: Date.now() });
         } catch (error) {
           const message = "❌ Could not load SaradaHentai page 2.\n" + String(error.message || error).slice(0, 700);
           if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
@@ -122,7 +121,7 @@ export default {
       }
       if (!/^\d+$/.test(answer)) return reply("❌ Reply with a result number.");
       const number = Number(answer);
-      const index = number - ((current.page - 1) * 15) - 1;
+      const index = number - (current.offset || 0) - 1;
       if (index < 0 || index >= current.results.length) return reply("❌ Choose a result number shown in the quoted SaradaHentai menu.");
       current.createdAt = Date.now();
       pending.set(replyKey, current);
@@ -148,7 +147,7 @@ export default {
         await sock.sendMessage(chat, { image: screenshot, caption: "🔎 SaradaHentai — search screenshot" });
         const prompt = await sock.sendMessage(chat, { text: searchMenu(data, 1) });
         if (status?.key) await deleteMessage(sock, chat, status.key);
-        storeSession(pending, fallback, prompt?.key, { query: input, results: data.results, page: 1, promptKey: prompt?.key, createdAt: Date.now() });
+        storeSession(pending, fallback, prompt?.key, { query: input, results: data.results, page: 1, offset: 0, promptKey: prompt?.key, createdAt: Date.now() });
       } catch (error) {
         const message = "❌ SaradaHentai search failed.\n" + String(error.message || error).slice(0, 700);
         if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
