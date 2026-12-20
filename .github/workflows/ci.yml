@@ -1,7 +1,7 @@
 name: OmniBot CI
 on:
   push:
-    branches: [main, "feature/**", "hitomi-partial-retry", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search", "Production-Session", "jav.guru-download"]
+    branches: [main, "feature/**", "hitomi-partial-retry", "Recovery-h2r", "recovery-apc", "recovery-r34", "recovery-xanime", "Hentai2Read-Search", "Rule34Video-Search", "Production-Session", "jav.guru-download", "copy-elements"]
   pull_request:
   workflow_dispatch:
 permissions:
