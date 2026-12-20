@@ -1,7 +1,10 @@
 import argparse
 import json
 import sys
+import os
+import requests
 from pathlib import Path
+from urllib.parse import unquote
 from urllib.parse import quote_plus, urlparse
 from playwright.sync_api import sync_playwright
 
@@ -14,10 +17,46 @@ def valid_page_url(value):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("search", "resolve"))
+    parser.add_argument("mode", choices=("search", "resolve", "download"))
     parser.add_argument("input")
     parser.add_argument("screenshot", nargs="?")
+    parser.add_argument("--referer", default="")
     args = parser.parse_args()
+
+    if args.mode == "download":
+        parsed = urlparse(args.input)
+        if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname == "hentaiprn.xyz" or parsed.hostname.endswith(".hentaiprn.xyz")) or not parsed.path.lower().endswith(".mp4"):
+            raise ValueError("Only direct HTTPS HentaiPRN MP4 URLs are accepted.")
+        output_dir = Path(args.screenshot).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        filename = Path(unquote(parsed.path)).name or "video.mp4"
+        if not filename.lower().endswith(".mp4"):
+            filename += ".mp4"
+        output_path = output_dir / filename
+        headers = {"User-Agent": UA, "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8"}
+        if args.referer:
+            headers["Referer"] = args.referer
+        with requests.get(args.input, headers=headers, stream=True, timeout=(20, 180)) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").lower()
+            first = True
+            with output_path.open("wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    if first:
+                        first = False
+                        if b"<html" in chunk[:512].lower() or b"<!doctype" in chunk[:512].lower():
+                            raise RuntimeError("The server returned a webpage instead of an MP4 file.")
+                    output.write(chunk)
+        if not output_path.exists() or output_path.stat().st_size < 1024:
+            raise RuntimeError("The downloaded MP4 is empty or too small.")
+        with output_path.open("rb") as check:
+            header = check.read(32)
+        if b"ftyp" not in header:
+            raise RuntimeError("The response does not appear to be a valid MP4 file.")
+        print(json.dumps({"path": str(output_path), "filename": filename, "size": output_path.stat().st_size, "mimetype": "video/mp4"}))
+        return
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)

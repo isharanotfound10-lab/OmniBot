@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const helper = fileURLToPath(new URL("../../../scripts/hentaiprn.py", import.meta.url));
+const fastDownloader = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
 const TTL = 20 * 60 * 1000;
@@ -25,6 +26,54 @@ function runHelper(mode, input, screenshotPath) {
       catch { reject(new Error("HentaiPRN helper returned invalid JSON.")); }
     });
   });
+}
+
+function runFastDownload(url, outputDir, referer, onProgress) {
+  return new Promise((resolve, reject) => {
+    const args = [fastDownloader, url, "-o", outputDir, "--connections", "128"];
+    if (referer) args.push("--referer", referer);
+    const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", buffer = "";
+    child.stdout.on("data", chunk => {
+      const value = chunk.toString();
+      stdout += value;
+      buffer += value;
+      const lines = buffer.split(/[\r\n]+/);
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (line.startsWith("PROGRESS:")) {
+          const [, percent, done, total] = line.split(":");
+          onProgress?.(Number(percent), Number(done), Number(total));
+        }
+      }
+    });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => {
+      const resultLine = stdout.split(/[\r\n]+/).find(line => line.startsWith("RESULT:"));
+      let result = null;
+      if (resultLine) {
+        try { result = JSON.parse(resultLine.slice(7)); } catch {}
+      }
+      if (code !== 0 || !result?.path) {
+        return reject(new Error((stderr || stdout || "Fast downloader did not return a saved file.").trim().slice(-1000)));
+      }
+      resolve(result);
+    });
+  });
+}
+
+async function deleteMessage(sock, chat, key) {
+  if (!key) return;
+  try { await sock.sendMessage(chat, { delete: key }); } catch {}
+}
+
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value, index = 0;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index++; }
+  return size.toFixed(index === 0 ? 0 : 1) + " " + units[index];
 }
 
 function menu(results) {
@@ -56,19 +105,74 @@ export default {
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (active.has(fallback)) return reply("⏳ Your HentaiPRN task is already running.");
       active.add(fallback);
+      let processMessage = await sock.sendMessage(chat, { text: "🔎 HentaiPRN — extracting the direct video source…" });
+      await deleteMessage(sock, chat, msg?.key);
+      let latestProgressText = "";
+      let lastRenderedText = "🔎 HentaiPRN — extracting the direct video source…";
+      let progressBusy = false;
+      const renderProgress = async text => {
+        if (!processMessage?.key || progressBusy) return;
+        progressBusy = true;
+        try {
+          await sock.sendMessage(chat, { text, edit: processMessage.key });
+          lastRenderedText = text;
+        } catch (error) {
+          console.error("HentaiPRN progress edit failed:", error);
+        } finally {
+          progressBusy = false;
+        }
+      };
+      const updateProgress = text => {
+        latestProgressText = text;
+        return Promise.resolve();
+      };
+      const progressTimer = setInterval(() => {
+        if (latestProgressText && latestProgressText !== lastRenderedText) {
+          void renderProgress(latestProgressText);
+        }
+      }, 5000);
+      let sentSuccessfully = false;
       try {
+        await updateProgress("🔎 HentaiPRN — extracting the direct video source…");
         const data = await runHelper("resolve", selected.url);
         const direct = new URL(data.url);
         if (direct.protocol !== "https:" || !/(^|\.)hentaiprn\.(xyz|com)$/i.test(direct.hostname) || !/\.mp4$/i.test(direct.pathname)) {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
-        await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
+        const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
+        try {
+          await updateProgress("⬇️ HentaiPRN — downloading video (128 connections)…");
+          let lastShownPercent = -1;
+          const downloaded = await runFastDownload(direct.href, workDir, selected.url, (percent, done, total) => {
+            if (total > 0 && (percent === 100 || percent >= lastShownPercent + 2)) {
+              lastShownPercent = percent;
+              void updateProgress("⬇️ HentaiPRN — downloading: " + percent + "% (" + formatBytes(done) + " / " + formatBytes(total) + ")");
+            } else if (!total && done > 0) {
+              void updateProgress("⬇️ HentaiPRN — downloaded " + formatBytes(done) + "…");
+            }
+          });
+          const info = await stat(downloaded.path);
+          if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
+          clearInterval(progressTimer);
+          await renderProgress("📤 HentaiPRN — download complete. Uploading file to WhatsApp…");
+          const sent = await sock.sendMessage(chat, {
+            document: { url: downloaded.path },
+            mimetype: "video/mp4",
+            fileName: downloaded.filename,
+            caption: "📁 " + downloaded.filename
+          });
+          if (!sent?.key?.id) throw new Error("WhatsApp did not confirm that the file was sent.");
+          sentSuccessfully = true;
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+        }
       } catch (error) {
-        const message = "❌ Could not extract the direct video link.\n" + String(error.message || error).slice(0, 700);
-        await reply(message);
+        clearInterval(progressTimer);
+        await renderProgress("❌ HentaiPRN download failed.\n" + String(error.message || error).slice(0, 700));
       } finally {
-        pending.delete(replyKey);
+        clearInterval(progressTimer);
         active.delete(fallback);
+        if (sentSuccessfully) await deleteMessage(sock, chat, processMessage?.key);
       }
       return;
     }
@@ -89,7 +193,21 @@ export default {
         if (direct.protocol !== "https:" || !/(^|\.)hentaiprn\.(xyz|com)$/i.test(direct.hostname) || !/\.mp4$/i.test(direct.pathname)) {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
-        await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
+        const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
+        try {
+          const downloaded = await runFastDownload(direct.href, workDir, url);
+          const info = await stat(downloaded.path);
+          if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
+          await sock.sendMessage(chat, {
+            document: { url: downloaded.path },
+            mimetype: "video/mp4",
+            fileName: downloaded.filename,
+            caption: "📁 " + downloaded.filename
+          }, { quoted: msg });
+          await reply("✅ HentaiPRN video downloaded with requests and sent as a document.");
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+        }
       } catch (error) {
         const message = "❌ HentaiPRN link extraction failed.\n" + String(error.message || error).slice(0, 700);
         await reply(message);
