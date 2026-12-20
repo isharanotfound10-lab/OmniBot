@@ -61,6 +61,9 @@ def filename_from_response(response: requests.Response) -> str:
         name = unquote(name)
     if not name:
         name = Path(urlparse(response.url).path).name
+    # URL path segments are percent-encoded; decode before exposing the
+    # suggested filename to WhatsApp (e.g. "Episode%201.mp4" -> "Episode 1.mp4").
+    name = unquote(name)
     name = Path(name or "download.bin").name
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
     return name[:180] or "download.bin"
