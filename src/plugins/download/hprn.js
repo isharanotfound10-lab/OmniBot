@@ -38,7 +38,7 @@ function runFastDownload(url, outputDir, referer, onProgress) {
       const value = chunk.toString();
       stdout += value;
       buffer += value;
-      const lines = buffer.split(/[\\r\\n]+/);
+      const lines = buffer.split(/[\r\n]+/);
       buffer = lines.pop() || "";
       for (const line of lines) {
         if (line.startsWith("PROGRESS:")) {
@@ -50,7 +50,7 @@ function runFastDownload(url, outputDir, referer, onProgress) {
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", reject);
     child.on("close", code => {
-      const resultLine = stdout.split(/[\\r\\n]+/).find(line => line.startsWith("RESULT:"));
+      const resultLine = stdout.split(/[\r\n]+/).find(line => line.startsWith("RESULT:"));
       let result = null;
       if (resultLine) {
         try { result = JSON.parse(resultLine.slice(7)); } catch {}
@@ -117,15 +117,20 @@ export default {
         await updateProgress("🔎 HentaiPRN — extracting the direct video source…");
         const data = await runHelper("resolve", selected.url);
         const direct = new URL(data.url);
-        if (direct.protocol !== "https:" || !/(^|\\.)hentaiprn\\.(xyz|com)$/i.test(direct.hostname) || !/\\.mp4$/i.test(direct.pathname)) {
+        if (direct.protocol !== "https:" || !/(^|\.)hentaiprn\.(xyz|com)$/i.test(direct.hostname) || !/\.mp4$/i.test(direct.pathname)) {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
         const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
         try {
           await updateProgress("⬇️ HentaiPRN — downloading video (128 connections)…");
-          const downloaded = await runFastDownload(direct.href, workDir, selected.url, async (percent, done, total) => {
-            if (total > 0) await updateProgress("⬇️ HentaiPRN — downloading: " + percent + "% (" + formatBytes(done) + " / " + formatBytes(total) + ")");
-            else if (done > 0) await updateProgress("⬇️ HentaiPRN — downloaded " + formatBytes(done) + "…");
+          let lastShownPercent = -1;
+          const downloaded = await runFastDownload(direct.href, workDir, selected.url, (percent, done, total) => {
+            if (total > 0 && (percent === 100 || percent >= lastShownPercent + 2)) {
+              lastShownPercent = percent;
+              void updateProgress("⬇️ HentaiPRN — downloading: " + percent + "% (" + formatBytes(done) + " / " + formatBytes(total) + ")");
+            } else if (!total && done > 0) {
+              void updateProgress("⬇️ HentaiPRN — downloaded " + formatBytes(done) + "…");
+            }
           });
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
@@ -142,7 +147,7 @@ export default {
           await rm(workDir, { recursive: true, force: true });
         }
       } catch (error) {
-        await updateProgress("❌ HentaiPRN download failed.\\n" + String(error.message || error).slice(0, 700));
+        await updateProgress("❌ HentaiPRN download failed.\n" + String(error.message || error).slice(0, 700));
       } finally {
         pending.delete(replyKey);
         active.delete(fallback);
