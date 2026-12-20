@@ -140,6 +140,7 @@ export default {
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
           await progressQueue;
+          await updateProgress("📤 HentaiPRN — download complete. Uploading file to WhatsApp…");
           const sent = await sock.sendMessage(chat, {
             document: { url: downloaded.path },
             mimetype: "video/mp4",
