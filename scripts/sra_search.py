@@ -47,7 +47,7 @@ def main():
    page.evaluate("window.scrollTo(0,0)")
    page.wait_for_timeout(250)
    page.screenshot(path=str(shot),full_page=True,animations="disabled")
-   print(json.dumps({"screenshot":str(shot),"results":results[:15],"page":page_number,"has_results":len(results)>0},ensure_ascii=False))
+   print(json.dumps({"screenshot":str(shot),"results":results,"page":page_number,"has_results":len(results)>0},ensure_ascii=False))
   finally:
    ctx.close()
    browser.close()
