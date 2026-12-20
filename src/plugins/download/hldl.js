@@ -87,19 +87,31 @@ export default {
         throw new Error("ZIP is empty or exceeds WhatsApp document size limits.");
       }
 
+      const downloadedMatch = stdout.match(/Downloaded:\s*(\d+)\/(\d+)\s*pages/i);
+      const downloaded = downloadedMatch ? Number(downloadedMatch[1]) : null;
+      const total = downloadedMatch ? Number(downloadedMatch[2]) : null;
+      const missingMatch = stdout.match(/Missing pages:\s*([^\r\n]+)/i);
+      const partial = downloaded !== null && total !== null && downloaded < total;
       await editStatus(sock, chat, statusKey,
-        `📤 Hitomi.la — all images downloaded. Uploading ZIP…\nFile size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+        "📤 Hitomi.la — uploading " + (partial ? "partial ZIP" : "ZIP") + "…\n" +
+        (downloadedMatch ? "Images: " + downloaded + "/" + total + "\n" : "") +
+        "File size: " + (info.size / (1024 * 1024)).toFixed(1) + " MB");
       const sent = await sock.sendMessage(chat, {
         document: { url: zipPath },
         mimetype: "application/zip",
         fileName: zipName,
-        caption: `✅ Hitomi.la gallery ZIP · ${(info.size / (1024 * 1024)).toFixed(1)} MB`
+        caption: (partial ? "⚠️ Hitomi.la partial gallery ZIP" : "✅ Hitomi.la gallery ZIP") +
+          " · " + (downloadedMatch ? downloaded + "/" + total + " images" : "Images") +
+          " · " + (info.size / (1024 * 1024)).toFixed(1) + " MB" +
+          (missingMatch ? "\nMissing pages: " + missingMatch[1] : "")
       }, { quoted: msg });
       if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the ZIP document upload.");
 
-      const pageMatch = stdout.match(/—\s*(\d+)\s*pages/i);
       await editStatus(sock, chat, statusKey,
-        `✅ Hitomi.la gallery sent!\n${pageMatch ? `Images: ${pageMatch[1]}\n` : ""}ZIP size: ${(info.size / (1024 * 1024)).toFixed(1)} MB`);
+        (partial ? "⚠️ Hitomi.la partial gallery sent." : "✅ Hitomi.la gallery sent!") + "\n" +
+        (downloadedMatch ? "Images: " + downloaded + "/" + total + "\n" : "") +
+        (missingMatch ? "Missing pages: " + missingMatch[1] + "\n" : "") +
+        "ZIP size: " + (info.size / (1024 * 1024)).toFixed(1) + " MB");
     } catch (error) {
       const detail = String(error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
       try {
