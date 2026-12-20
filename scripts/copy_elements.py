@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the rendered DOM and element inventory for OmniBot selector debugging."""
+"""Export the complete rendered DOM tree for browser DevTools Elements inspection."""
 import argparse
 import ipaddress
 import json
@@ -11,7 +11,6 @@ from playwright.sync_api import sync_playwright
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-MAX_REPORT_BYTES = 8 * 1024 * 1024
 
 
 def normalize_url(value):
@@ -67,87 +66,92 @@ def main():
                     return route.abort()
                 return route.continue_()
 
+            # Block popups so advertising clicks cannot navigate the inspector away.
+            page.on("popup", lambda popup: popup.close())
             page.route("**/*", guard_request)
             response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(3000)
-            snapshot = page.evaluate("""() => {
-                const clone = document.documentElement.cloneNode(true);
-                clone.querySelectorAll('input, textarea, select').forEach(el => {
-                    el.removeAttribute('value');
-                    if (el.tagName === 'TEXTAREA') el.textContent = '[REDACTED]';
-                    if (el.tagName === 'SELECT') {
-                        el.querySelectorAll('option').forEach(option => option.removeAttribute('selected'));
-                    }
-                });
-                const liveElements = Array.from(document.querySelectorAll('*'));
-                const safeElements = Array.from(clone.querySelectorAll('*'));
-                const elements = liveElements.map((el, index) => ({
 
-                    index: index + 1,
-                    tag: el.tagName.toLowerCase(),
-                    id: el.id || '',
-                    classes: typeof el.className === 'string' ? el.className : '',
-                    attributes: Array.from(el.attributes).reduce((out, attr) => {
-                        out[attr.name] = /^(value|srcdoc)$/i.test(attr.name) ? '[REDACTED]' : attr.value;
-                        return out;
-                    }, {}),
-                    text: /^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)
-                        ? '[FORM VALUE REDACTED]'
-                        : (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 500),
-                    outerHTML: (safeElements[index]?.outerHTML || '').slice(0, 12000)
-                }));
-                return {
-                    title: document.title,
-                    url: location.href,
-                    readyState: document.readyState,
-                    viewport: { width: innerWidth, height: innerHeight },
-                    elementCount: elements.length,
-                    elements,
-                    html: '<!DOCTYPE html>\\n' + clone.outerHTML
-                };
-            }""")
+            # Export the actual rendered document tree, not a shortened element inventory.
+            # Keep the browser's live DOM structure and redact form values before writing.
+            frames = []
+            total_elements = 0
+            for index, frame in enumerate(page.frames, start=1):
+                try:
+                    data = frame.evaluate("""() => {
+                        const root = document.documentElement;
+                        if (!root) return { html: '', title: document.title, url: location.href,
+                                            count: 0, shadows: [] };
+                        const clone = root.cloneNode(true);
+                        clone.querySelectorAll('input, textarea, select').forEach(el => {
+                            el.removeAttribute('value');
+                            if (el.tagName === 'INPUT') {
+                                el.setAttribute('value', '[REDACTED]');
+                                if ('value' in el) el.value = '';
+                            }
+                            if (el.tagName === 'TEXTAREA') el.textContent = '[REDACTED]';
+                            if (el.tagName === 'SELECT') {
+                                el.querySelectorAll('option').forEach(option =>
+                                    option.removeAttribute('selected'));
+                            }
+                        });
+                        clone.querySelectorAll('[contenteditable="true"]').forEach(el => {
+                            el.textContent = '[EDITABLE CONTENT REDACTED]';
+                        });
+                        const shadows = [];
+                        document.querySelectorAll('*').forEach((el, i) => {
+                            if (el.shadowRoot) {
+                                const shadow = el.shadowRoot.cloneNode(true);
+                                shadow.querySelectorAll('input, textarea, select').forEach(control => {
+                                    control.removeAttribute('value');
+                                    if (control.tagName === 'TEXTAREA') control.textContent = '[REDACTED]';
+                                });
+                                shadows.push({
+                                    host: el.tagName.toLowerCase() +
+                                        (el.id ? '#' + el.id : '') +
+                                        (typeof el.className === 'string' && el.className
+                                            ? '.' + el.className.trim().split(/\\s+/).join('.') : ''),
+                                    html: shadow.innerHTML
+                                });
+                            }
+                        });
+                        return {
+                            html: '<!DOCTYPE html>\\n' + clone.outerHTML,
+                            title: document.title,
+                            url: location.href,
+                            count: document.querySelectorAll('*').length,
+                            shadows
+                        };
+                    }""")
+                    frames.append({"index": index, **data})
+                    total_elements += data.get("count", 0)
+                except Exception as exc:
+                    frames.append({"index": index, "url": frame.url,
+                                   "error": str(exc), "html": "", "shadows": []})
 
-            lines = [
-                "OMNIBOT RENDERED PAGE INSPECTION",
-                "=" * 36,
-                "Requested URL: " + url,
-                "Final URL: " + snapshot["url"],
-                "Title: " + snapshot["title"],
-                "HTTP status: " + (str(response.status) if response else "unknown"),
-                "Document state: " + snapshot["readyState"],
-                "Viewport: " + str(snapshot["viewport"]),
-                "Element count: " + str(snapshot["elementCount"]),
-                "",
-                "ELEMENT INVENTORY (DOM order)",
-                "=" * 36,
-            ]
-            for item in snapshot["elements"]:
-                lines.extend([
-                    f'[{item["index"]}] <{item["tag"]}>',
-                    "id: " + item["id"],
-                    "class: " + item["classes"],
-                    "attributes: " + json.dumps(item["attributes"], ensure_ascii=False),
-                    "text: " + item["text"],
-                    "outerHTML:",
-                    item["outerHTML"],
-                    "-" * 36,
-                ])
-            lines.extend(["", "FULL RENDERED HTML", "=" * 36, snapshot["html"]])
-            report = "\n".join(lines)
-            encoded = report.encode("utf-8")
-            if len(encoded) > MAX_REPORT_BYTES:
-                suffix = "\n\n[REPORT TRUNCATED AT 8 MiB. Element inventory is ordered by DOM position.]"
-                encoded = encoded[:MAX_REPORT_BYTES - len(suffix.encode("utf-8"))]
-                report = encoded.decode("utf-8", errors="ignore") + suffix
             with open(args.output, "w", encoding="utf-8") as output:
-                output.write(report)
+                output.write("<!-- Complete rendered DOM export for DevTools Elements inspection. -->\\n")
+                output.write("<!-- Form values and editable field contents are redacted. -->\\n")
+                for frame in frames:
+                    output.write("\\n<!-- FRAME " + str(frame["index"]) + ": " +
+                                 frame.get("url", "") + " -->\\n")
+                    if frame.get("error"):
+                        output.write("<!-- Frame capture error: " +
+                                     frame["error"].replace("--", "—") + " -->\\n")
+                    output.write(frame.get("html", ""))
+                    for shadow_index, shadow in enumerate(frame.get("shadows", []), start=1):
+                        output.write("\\n<!-- SHADOW ROOT " + str(shadow_index) +
+                                     " hosted by " + shadow["host"] + " -->\\n")
+                        output.write("<template shadowrootmode=\"open\">" +
+                                     shadow["html"] + "</template>\\n")
+
             print(json.dumps({
-                "title": snapshot["title"],
-                "final_url": snapshot["url"],
+                "title": frames[0].get("title", "") if frames else "",
+                "final_url": frames[0].get("url", url) if frames else url,
                 "status": response.status if response else None,
-                "element_count": snapshot["elementCount"],
-                "output": args.output,
-                "bytes": len(report.encode("utf-8"))
+                "element_count": total_elements,
+                "frame_count": len(frames),
+                "output": args.output
             }, ensure_ascii=False))
         finally:
             browser.close()
