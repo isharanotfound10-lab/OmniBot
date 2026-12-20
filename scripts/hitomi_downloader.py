@@ -132,17 +132,30 @@ def main():
             ext = "avif" if args.format == "avif" and entry.get("hasavif") else "webp"
             target = work / f"{index + 1:0{width}d}.{ext}"
             if target.exists() and target.stat().st_size:
-                return
-            try:
-                data = http_get(servers.url(entry["hash"], ext))
-            except urllib.error.HTTPError as exc:
-                if exc.code != 403:
-                    raise
-                servers.refresh()
-                data = http_get(servers.url(entry["hash"], ext))
-            temp = target.with_suffix(target.suffix + ".tmp")
-            temp.write_bytes(data)
-            temp.replace(target)
+                return None
+
+            last_error = None
+            for attempt in range(10):
+                try:
+                    data = http_get(servers.url(entry["hash"], ext), retries=1)
+                    temp = target.with_suffix(target.suffix + ".tmp")
+                    temp.write_bytes(data)
+                    temp.replace(target)
+                    return None
+                except urllib.error.HTTPError as exc:
+                    last_error = exc
+                    if exc.code == 403:
+                        try:
+                            servers.refresh()
+                        except Exception as refresh_error:
+                            last_error = refresh_error
+                except Exception as exc:
+                    last_error = exc
+
+                if attempt < 9:
+                    time.sleep(min(2 * (attempt + 1), 10))
+
+            return f"Page {index + 1}: {last_error}"
 
         failures = []
         completed = 0
@@ -150,26 +163,34 @@ def main():
             futures = [pool.submit(fetch, item) for item in enumerate(files)]
             for future in concurrent.futures.as_completed(futures):
                 try:
-                    future.result()
+                    error = future.result()
+                    if error:
+                        failures.append(error)
                 except Exception as exc:
                     failures.append(str(exc))
                 completed += 1
                 print(f"\rProgress: {completed}/{total} tasks | {len(failures)} failed", end="", flush=True)
         print()
-        if failures:
-            print(f"{len(failures)} page(s) failed. Re-run to retry; completed pages are kept.", file=sys.stderr)
+
+        downloaded = total - len(failures)
+        if downloaded == 0:
+            print("No images could be downloaded after 10 attempts each.", file=sys.stderr)
             for error in failures[:5]:
                 print(f" - {error}", file=sys.stderr)
             return 1
+
         temp_zip = zip_path.with_suffix(".zip.part")
         with zipfile.ZipFile(temp_zip, "w", compression=zipfile.ZIP_STORED) as archive:
             for index in range(total):
                 matches = [p for p in work.glob(f"{index + 1:0{width}d}.*") if not p.name.endswith(".tmp")]
-                if not matches:
-                    raise RuntimeError(f"Missing downloaded page {index + 1}.")
-                archive.write(matches[0], matches[0].name)
+                if matches:
+                    archive.write(matches[0], matches[0].name)
         temp_zip.replace(zip_path)
         shutil.rmtree(work, ignore_errors=True)
+        print(f"Downloaded: {downloaded}/{total} pages")
+        if failures:
+            failed_pages = [error.split(":", 1)[0].replace("Page ", "") for error in failures]
+            print("Missing pages: " + ", ".join(failed_pages))
         print(f"Finished: {zip_path}")
         return 0
     except KeyboardInterrupt:
