@@ -51,7 +51,7 @@ def main():
             # entry label. Click only that named button when it is visible.
             entry_button = page.get_by_role(
                 "button",
-                name=re.compile(r"enter the site", re.I),
+                name=re.compile(r"Continue with age verification", re.I),
             )
             try:
                 entry_button.first.wait_for(state="visible", timeout=5000)
