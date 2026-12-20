@@ -7,8 +7,8 @@ from urllib.parse import quote, urlparse
 from playwright.sync_api import sync_playwright
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-BASE = "https://www.NewSite.com"
-ALLOWED_HOSTS = {"www.newsite.com", "newsite.com"}
+BASE = "https://www.cartoonporn.com"
+ALLOWED_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 CONTAINER = "#list_videos_videos_list_search_result_items"
 CARD = ".item.thumb"
 
