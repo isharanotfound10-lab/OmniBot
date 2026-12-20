@@ -4,7 +4,7 @@ from urllib.parse import urlparse, urljoin
 from playwright.sync_api import sync_playwright
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-ALLOWED_PAGE_HOSTS = {"www.newsite.com", "newsite.com"}
+ALLOWED_PAGE_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 
 def main():
     parser = argparse.ArgumentParser()
@@ -12,7 +12,7 @@ def main():
     args = parser.parse_args()
     parsed = urlparse(args.url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_PAGE_HOSTS or parsed.path == "/":
-        raise ValueError("Only HTTPS NewSite video-page URLs are supported.")
+        raise ValueError("Only HTTPS CartoonPorn video-page URLs are supported.")
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
