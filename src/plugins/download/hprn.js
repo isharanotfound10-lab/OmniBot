@@ -30,7 +30,7 @@ function runHelper(mode, input, screenshotPath) {
 
 function runFastDownload(url, outputDir, referer) {
   return new Promise((resolve, reject) => {
-    const args = [fastDownloader, url, "-o", outputDir, "--connections", "32"];
+    const args = [fastDownloader, url, "-o", outputDir, "--connections", "128"];
     if (referer) args.push("--referer", referer);
     const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
