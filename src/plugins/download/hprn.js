@@ -105,12 +105,17 @@ export default {
       if (!selected) return reply("❌ Choose a number from 1 to " + current.results.length + ".");
       if (active.has(fallback)) return reply("⏳ Your HentaiPRN task is already running.");
       active.add(fallback);
-      const processMessage = await sock.sendMessage(chat, { text: "⏳ HentaiPRN — preparing your selected video…" });
+      let processMessage = await sock.sendMessage(chat, { text: "⏳ HentaiPRN — preparing your selected video…" });
       await deleteMessage(sock, chat, msg?.key);
-      const updateProgress = async text => {
-        if (processMessage?.key) {
-          try { await sock.sendMessage(chat, { text, edit: processMessage.key }); } catch {}
-        }
+      let progressQueue = Promise.resolve();
+      const updateProgress = text => {
+        progressQueue = progressQueue.then(async () => {
+          await deleteMessage(sock, chat, processMessage?.key);
+          processMessage = await sock.sendMessage(chat, { text });
+        }).catch(error => {
+          console.error("HentaiPRN progress message update failed:", error);
+        });
+        return progressQueue;
       };
       let sentSuccessfully = false;
       try {
@@ -134,7 +139,7 @@ export default {
           });
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
-          await updateProgress("📤 HentaiPRN — download complete. Uploading file to WhatsApp…");
+          await progressQueue;
           const sent = await sock.sendMessage(chat, {
             document: { url: downloaded.path },
             mimetype: "video/mp4",
@@ -149,7 +154,7 @@ export default {
       } catch (error) {
         await updateProgress("❌ HentaiPRN download failed.\n" + String(error.message || error).slice(0, 700));
       } finally {
-        pending.delete(replyKey);
+        await progressQueue;
         active.delete(fallback);
         if (sentSuccessfully) await deleteMessage(sock, chat, processMessage?.key);
       }
