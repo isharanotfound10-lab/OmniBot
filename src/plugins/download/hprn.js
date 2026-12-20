@@ -5,15 +5,16 @@ import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const helper = fileURLToPath(new URL("../../../scripts/hentaiprn.py", import.meta.url));
+const fastDownloader = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
 const TTL = 20 * 60 * 1000;
 const keyFor = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
 const extractUrl = value => (value.match(/https?:\/\/[^\s<>\]]+/i)?.[0] || "").replace(/[),.]+$/, "");
 
-function runHelper(mode, input, screenshotPath, referer) {
+function runHelper(mode, input, screenshotPath) {
   return new Promise((resolve, reject) => {
-    const args = mode === "search" ? [helper, "search", input, screenshotPath] : mode === "download" ? [helper, "download", input, screenshotPath, ...(referer ? ["--referer", referer] : [])] : [helper, "resolve", input];
+    const args = mode === "search" ? [helper, "search", input, screenshotPath] : [helper, "resolve", input];
     const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => stdout += chunk.toString());
@@ -23,6 +24,32 @@ function runHelper(mode, input, screenshotPath, referer) {
       if (code !== 0) return reject(new Error((stderr || stdout || "HentaiPRN helper failed").trim().slice(-900)));
       try { resolve(JSON.parse(stdout)); }
       catch { reject(new Error("HentaiPRN helper returned invalid JSON.")); }
+    });
+  });
+}
+
+function runFastDownload(url, outputDir, referer) {
+  return new Promise((resolve, reject) => {
+    const args = [fastDownloader, url, "-o", outputDir, "--connections", "32"];
+    if (referer) args.push("--referer", referer);
+    const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", result = null;
+    child.stdout.on("data", chunk => {
+      const value = chunk.toString();
+      stdout += value;
+      for (const line of value.split(/[\\r\\n]+/)) {
+        if (line.startsWith("RESULT:")) {
+          try { result = JSON.parse(line.slice(7)); } catch {}
+        }
+      }
+    });
+    child.stderr.on("data", chunk => stderr += chunk.toString());
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0 || !result?.path) {
+        return reject(new Error((stderr || stdout || "Fast downloader did not return a saved file.").trim().slice(-1000)));
+      }
+      resolve(result);
     });
   });
 }
@@ -64,7 +91,7 @@ export default {
         }
         const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
         try {
-          const downloaded = await runHelper("download", direct.href, workDir, selected.url);
+          const downloaded = await runFastDownload(direct.href, workDir, selected.url);
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
           await sock.sendMessage(chat, {
@@ -105,7 +132,7 @@ export default {
         }
         const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
         try {
-          const downloaded = await runHelper("download", direct.href, workDir, url);
+          const downloaded = await runFastDownload(direct.href, workDir, url);
           const info = await stat(downloaded.path);
           if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
           await sock.sendMessage(chat, {
