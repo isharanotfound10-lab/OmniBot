@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
@@ -11,9 +11,9 @@ const TTL = 20 * 60 * 1000;
 const keyFor = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
 const extractUrl = value => (value.match(/https?:\/\/[^\s<>\]]+/i)?.[0] || "").replace(/[),.]+$/, "");
 
-function runHelper(mode, input, screenshotPath) {
+function runHelper(mode, input, screenshotPath, referer) {
   return new Promise((resolve, reject) => {
-    const args = mode === "search" ? [helper, "search", input, screenshotPath] : [helper, "resolve", input];
+    const args = mode === "search" ? [helper, "search", input, screenshotPath] : mode === "download" ? [helper, "download", input, screenshotPath, ...(referer ? ["--referer", referer] : [])] : [helper, "resolve", input];
     const child = spawn("python3", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => stdout += chunk.toString());
@@ -62,7 +62,21 @@ export default {
         if (direct.protocol !== "https:" || !/(^|\.)hentaiprn\.(xyz|com)$/i.test(direct.hostname) || !/\.mp4$/i.test(direct.pathname)) {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
-        await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
+        const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
+        try {
+          const downloaded = await runHelper("download", direct.href, workDir, selected.url);
+          const info = await stat(downloaded.path);
+          if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
+          await sock.sendMessage(chat, {
+            document: { url: downloaded.path },
+            mimetype: "video/mp4",
+            fileName: downloaded.filename,
+            caption: "📁 " + downloaded.filename
+          }, { quoted: msg });
+          await reply("✅ HentaiPRN video downloaded with requests and sent as a document.");
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+        }
       } catch (error) {
         const message = "❌ Could not extract the direct video link.\n" + String(error.message || error).slice(0, 700);
         await reply(message);
@@ -89,7 +103,21 @@ export default {
         if (direct.protocol !== "https:" || !/(^|\.)hentaiprn\.(xyz|com)$/i.test(direct.hostname) || !/\.mp4$/i.test(direct.pathname)) {
           throw new Error("The page did not return a valid HentaiPRN MP4 source.");
         }
-        await sock.sendMessage(chat, { text: ".dn " + direct.href }, { quoted: msg });
+        const workDir = await mkdtemp(path.join(config.tempDir, "hprn-video-"));
+        try {
+          const downloaded = await runHelper("download", direct.href, workDir, url);
+          const info = await stat(downloaded.path);
+          if (!info.size || info.size !== downloaded.size) throw new Error("Downloaded MP4 size check failed.");
+          await sock.sendMessage(chat, {
+            document: { url: downloaded.path },
+            mimetype: "video/mp4",
+            fileName: downloaded.filename,
+            caption: "📁 " + downloaded.filename
+          }, { quoted: msg });
+          await reply("✅ HentaiPRN video downloaded with requests and sent as a document.");
+        } finally {
+          await rm(workDir, { recursive: true, force: true });
+        }
       } catch (error) {
         const message = "❌ HentaiPRN link extraction failed.\n" + String(error.message || error).slice(0, 700);
         await reply(message);
