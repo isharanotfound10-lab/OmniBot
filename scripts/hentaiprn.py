@@ -88,7 +88,7 @@ def main():
                         seen.add(item["url"])
                         cleaned.append(item)
                 container.screenshot(path=str(shot), animations="disabled")
-                print(json.dumps({"screenshot": str(shot), "results": cleaned[:20]}, ensure_ascii=False))
+                print(json.dumps({"screenshot": str(shot), "results": cleaned}, ensure_ascii=False))
             else:
                 if not valid_page_url(args.input):
                     raise ValueError("Only HTTPS HentaiPRN video-page URLs are accepted.")
