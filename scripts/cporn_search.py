@@ -12,11 +12,78 @@ ALLOWED_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 CONTAINER = "#list_videos_videos_list_search_result_items"
 CARD = ".item.thumb"
 
+
 def slugify(value):
     normalized = " ".join(value.lower().split())
     if normalized == "step sis":
         return "step-sister"
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", normalized)).strip("-")
+
+
+def load_lazy_results(page, container):
+    # Walk down the results area in viewport-sized steps so intersection-based
+    # lazy loaders activate for cards and thumbnails near the bottom.
+    page.evaluate("""async selector => {
+        const root = document.querySelector(selector);
+        if (!root) return;
+        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const step = Math.max(400, Math.floor(window.innerHeight * 0.75));
+        let previousHeight = 0;
+        let stableRounds = 0;
+
+        for (let pass = 0; pass < 8; pass++) {
+            const height = Math.max(
+                document.documentElement.scrollHeight,
+                document.body ? document.body.scrollHeight : 0,
+                root.scrollHeight
+            );
+            for (let y = 0; y < height; y += step) {
+                window.scrollTo(0, y);
+                await pause(250);
+            }
+            window.scrollTo(0, height);
+            await pause(900);
+
+            const nextHeight = Math.max(
+                document.documentElement.scrollHeight,
+                document.body ? document.body.scrollHeight : 0,
+                root.scrollHeight
+            );
+            if (nextHeight === previousHeight) stableRounds++;
+            else stableRounds = 0;
+            previousHeight = nextHeight;
+            if (stableRounds >= 2) break;
+        }
+
+        // Return to the top so the screenshot starts at the first result.
+        window.scrollTo(0, 0);
+        await pause(500);
+    }""", CONTAINER)
+
+    # Resolve common lazy-image attributes and wait briefly for image requests.
+    container.locator("img").evaluate_all("""imgs => {
+        for (const img of imgs) {
+            const lazy = img.getAttribute('data-src') ||
+                         img.getAttribute('data-lazy-src') ||
+                         img.getAttribute('data-original');
+            if (lazy && (!img.getAttribute('src') || img.getAttribute('src').startsWith('data:'))) {
+                img.src = lazy;
+            }
+            if (img.getAttribute('data-srcset') && !img.getAttribute('srcset')) {
+                img.srcset = img.getAttribute('data-srcset');
+            }
+            img.loading = 'eager';
+        }
+    }""")
+    container.locator("img").evaluate_all("""imgs => Promise.all(imgs.map(img => {
+        if (img.complete) return Promise.resolve();
+        return new Promise(resolve => {
+            img.addEventListener('load', resolve, {once:true});
+            img.addEventListener('error', resolve, {once:true});
+            setTimeout(resolve, 7000);
+        });
+    }))""")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -41,15 +108,12 @@ def main():
                 return !!root && root.querySelectorAll('.item.thumb').length > 0;
             }""", arg=CONTAINER, timeout=45000)
             page.wait_for_timeout(1200)
-            # Force lazy thumbnails to load before capturing the complete results element.
-            await_images = container.locator("img").evaluate_all("""imgs => Promise.all(imgs.map(img => {
-                if (!img.getAttribute('src') && img.getAttribute('data-src')) img.src = img.getAttribute('data-src');
-                return img.complete ? Promise.resolve() : new Promise(resolve => {
-                    img.addEventListener('load', resolve, {once:true});
-                    img.addEventListener('error', resolve, {once:true});
-                    setTimeout(resolve, 5000);
-                });
-            }))""")
+
+            # Trigger lazy loading all the way to the bottom before reading or
+            # screenshotting the results, then capture the fully populated list.
+            load_lazy_results(page, container)
+            page.wait_for_timeout(700)
+
             rows = container.locator(CARD).evaluate_all("""cards => cards.map(card => {
                 const anchor = card.querySelector('a.th') || card.querySelector('a[href]');
                 const image = card.querySelector('img');
@@ -71,6 +135,7 @@ def main():
         finally:
             context.close()
             browser.close()
+
 
 if __name__ == "__main__":
     try:
