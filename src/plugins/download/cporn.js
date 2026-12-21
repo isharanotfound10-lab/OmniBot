@@ -76,7 +76,7 @@ async function getGrabnWatchQualities(url) {
 
 async function extractGrabnWatchUrl(url, quality) {
   const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality]);
-  const value = output.split(/\\r?\\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
+  const value = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
   if (!value) throw new Error("GrabnWatch did not return a direct video URL.");
   return value;
 }
@@ -123,7 +123,7 @@ export default {
         return reply("⌛ CPORN quality selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
-      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
+      if (!/^\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
       const index = Number(answer) - 1;
       if (index < 0 || index >= choice.qualities.length) return reply("❌ Choose a quality from 1 to " + choice.qualities.length + ".");
       qualityPending.delete(stateKey);
@@ -200,7 +200,7 @@ export default {
       } else {
         const qualities = await getGrabnWatchQualities(url);
         if (!qualities.length) throw new Error("GrabnWatch did not show any downloadable qualities.");
-        const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. Selection expires after 20 minutes."].join("\\n");
+        const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. Selection expires after 20 minutes."].join("\n");
         const prompt = await sock.sendMessage(chat, { text: promptText });
         storeSession(qualityPending, key, prompt?.key, { url, qualities, createdAt: Date.now() });
         await editStatus("✅ CPORN video submitted to GrabnWatch. Choose a quality from the message above.");
