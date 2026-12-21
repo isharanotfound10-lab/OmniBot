@@ -70,7 +70,7 @@ def extract_once(browser, video_url, quality):
         code = page.locator(target).locator("code").first if target else control.locator("code").first
         code.wait_for(state="visible", timeout=20000)
         command = code.inner_text()
-        urls = re.findall(r"""https?://[^\\s"'<>]+""", command)
+        urls = re.findall(r"""https?://[^\s"'<>]+""", command)
         if not urls:
             raise RuntimeError("GrabnWatch did not expose a media URL in its manual download command.")
         media_url = urls[-1].replace("&amp;", "&")
