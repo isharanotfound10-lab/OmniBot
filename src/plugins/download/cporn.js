@@ -178,6 +178,8 @@ export default {
       const choice = qualityPending.get(stateKey);
       if (Date.now() - choice.createdAt > TTL) {
         qualityPending.delete(stateKey);
+        choice.session?.close();
+        if (choice.session?.workDir) await rm(choice.session.workDir, { recursive: true, force: true });
         return reply("⌛ CPORN quality selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
@@ -315,14 +317,12 @@ export default {
         });
       } catch {}
     } finally {
-      await rm(workDir, { recursive: true, force: true });
       if (ctx._cpornGrabSession?.workDir) {
         ctx._cpornGrabSession.close();
         await rm(ctx._cpornGrabSession.workDir, { recursive: true, force: true });
       } else if (!keepWorkDir) {
-        // workDir is removed below for ordinary download paths.
+        await rm(workDir, { recursive: true, force: true });
       }
-      if (!keepWorkDir) await rm(workDir, { recursive: true, force: true });
       active.delete(key);
     }
 
