@@ -104,7 +104,7 @@ function startGrabnWatchSession(url, screenshotPath, onAttempt) {
     buffer = lines.pop() || "";
     for (const line of lines) {
       if (line.startsWith("QUALITIES:")) {
-        try { qualityResolve(JSON.parse(line.slice(9))); }
+        try { qualityResolve(JSON.parse(line.slice("QUALITIES:".length))); }
         catch (error) { qualityReject(error); }
       } else if (line.startsWith("DIRECT_URL:")) {
         urlResolve(line.slice(11).trim());
