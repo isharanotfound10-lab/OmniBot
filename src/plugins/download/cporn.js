@@ -190,7 +190,7 @@ export default {
     let statusKey = null;
     let lastProgressAt = 0;
     try {
-      const status = await reply("🎬 CPORN — opening selected video…");
+      const status = await reply("📨 CPORN — sending selected video URL to GrabnWatch…");
       statusKey = status?.key;
       if (selected) await removeMessage(sock, chat, msg?.key);
 
