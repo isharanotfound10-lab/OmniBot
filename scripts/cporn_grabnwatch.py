@@ -34,7 +34,7 @@ def main():
             if request.is_navigation_request() and request.frame == page.main_frame and not is_grabnwatch:
                 route.abort()
                 return
-            if any(term in host for term in ("livejasmin.com", "doubleclick.net", "googlesyndication.com", "popads.net", " propellerads.com")):
+            if any(term in host for term in ("livejasmin.com", "doubleclick.net", "googlesyndication.com", "popads.net", "propellerads.com")):
                 route.abort()
                 return
             route.continue_()
