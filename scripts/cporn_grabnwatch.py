@@ -16,20 +16,6 @@ def setup_tab(context, video_url, index, screenshot_path):
     page = context.new_page()
     page.set_default_timeout(30000)
 
-    def guard_request(route):
-        host = (urlparse(route.request.url).hostname or "").lower()
-        blocked = any(term in host for term in (
-            "livejasmin.com", "doubleclick.net", "googlesyndication.com",
-            "popads.net", "propellerads.com"
-        ))
-        try:
-            if blocked:
-                route.abort()
-            else:
-                route.continue_()
-        except Exception:
-            pass
-
     def close_popup(popup):
         try:
             popup.close()
@@ -138,7 +124,7 @@ def interactive(browser, video_url, quality, screenshot_path):
                 code = page.locator(target).locator("code").first if target else control.locator("code").first
                 code.wait_for(state="visible", timeout=20000)
                 command = code.inner_text()
-                urls = re.findall(r"""https?://[^\\s"'<>]+""", command)
+                urls = re.findall(r"""https?://[^\s"'<>]+""", command)
                 if not urls:
                     raise RuntimeError("No media URL found in the manual download command.")
                 media_url = urls[-1].replace("&amp;", "&")
