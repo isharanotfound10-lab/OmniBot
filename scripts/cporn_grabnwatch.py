@@ -19,25 +19,33 @@ def extract_once(browser, video_url, quality):
     page = context.new_page()
     page.set_default_timeout(30000)
 
-    # Keep the main tab on GrabnWatch and block common third-party ad hosts.
+    # Block known ad hosts without inspecting request.frame: some Chromium
+    # navigation requests arrive before Playwright has created their frame.
     def guard_request(route):
-        request = route.request
-        request_url = urlparse(request.url)
-        host = (request_url.hostname or "").lower()
-        is_grabnwatch = host == "grabnwatch.com" or host.endswith(".grabnwatch.com")
-        if request.is_navigation_request() and request.frame == page.main_frame and not is_grabnwatch:
-            route.abort()
-            return
-        if any(term in host for term in (
+        host = (urlparse(route.request.url).hostname or "").lower()
+        blocked = any(term in host for term in (
             "livejasmin.com", "doubleclick.net", "googlesyndication.com",
             "popads.net", "propellerads.com"
-        )):
-            route.abort()
-            return
-        route.continue_()
+        ))
+        try:
+            if blocked:
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:
+            # A redirect or closing page can invalidate a route while it is
+            # being handled. Do not let that race abort the whole extraction.
+            pass
 
     context.route("**/*", guard_request)
-    page.on("popup", lambda popup: popup.close())
+
+    def close_popup(popup):
+        try:
+            popup.close()
+        except Exception:
+            pass
+
+    page.on("popup", close_popup)
     try:
         # Every attempt starts from the GrabnWatch form and resubmits the same URL.
         page.goto(GRAB_URL, wait_until="domcontentloaded", timeout=60000)
@@ -79,7 +87,10 @@ def extract_once(browser, video_url, quality):
             raise RuntimeError("GrabnWatch returned an invalid media URL.")
         return {"direct_url": media_url}
     finally:
-        context.close()
+        try:
+            context.close()
+        except Exception:
+            pass
 
 
 def main():
