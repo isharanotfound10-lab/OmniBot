@@ -48,13 +48,13 @@ def extract_once(browser, video_url, quality):
     page.on("popup", close_popup)
     try:
         # Every attempt starts from the GrabnWatch form and resubmits the same URL.
-        page.goto(GRAB_URL, wait_until="domcontentloaded", timeout=60000)
+        page.goto(GRAB_URL, wait_until="domcontentloaded", timeout=30000)
         field = page.locator("#video_url")
-        field.wait_for(state="visible", timeout=20000)
+        field.wait_for(state="visible", timeout=12000)
         field.fill(video_url)
         page.locator("#submitBtn").click()
         page.locator(".download-control-group .media-quality-control").first.wait_for(
-            state="visible", timeout=90000
+            state="visible", timeout=25000
         )
 
         controls = page.locator(".download-control-group .media-quality-control")
@@ -107,6 +107,7 @@ def main():
         browser = pw.chromium.launch(headless=True)
         try:
             for attempt in range(1, MAX_ATTEMPTS + 1):
+                print('CPORN_GRAB_PROGRESS:Attempt ' + str(attempt) + '/' + str(MAX_ATTEMPTS) + ': opening GrabnWatch and submitting URL', file=sys.stderr, flush=True)
                 try:
                     result = extract_once(browser, args.video_url, args.quality)
                     if args.quality:
