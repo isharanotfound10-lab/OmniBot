@@ -23,6 +23,24 @@ def main():
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950})
         page = context.new_page()
         page.set_default_timeout(30000)
+
+        # GrabnWatch can trigger third-party ad navigations (including full-page
+        # redirects). Keep the main tab on GrabnWatch and discard ad popups.
+        def guard_request(route):
+            request = route.request
+            request_url = urlparse(request.url)
+            host = (request_url.hostname or "").lower()
+            is_grabnwatch = host == "grabnwatch.com" or host.endswith(".grabnwatch.com")
+            if request.is_navigation_request() and request.frame == page.main_frame and not is_grabnwatch:
+                route.abort()
+                return
+            if any(term in host for term in ("livejasmin.com", "doubleclick.net", "googlesyndication.com", "popads.net", " propellerads.com")):
+                route.abort()
+                return
+            route.continue_()
+
+        context.route("**/*", guard_request)
+        page.on("popup", lambda popup: popup.close())
         try:
             page.goto(GRAB_URL, wait_until="domcontentloaded", timeout=60000)
             field = page.locator("#video_url")
