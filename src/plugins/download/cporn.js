@@ -15,7 +15,7 @@ const TTL = 20 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 2_000_000_000;
 const fallbackKey = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
 
-function runProcess(command, args, onLine) {
+function runProcess(command, args, onLine, onErrorLine) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "", buffer = "";
@@ -27,7 +27,15 @@ function runProcess(command, args, onLine) {
       buffer = lines.pop() || "";
       for (const line of lines) onLine?.(line);
     });
-    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    let errorBuffer = "";
+    child.stderr.on("data", chunk => {
+      const value = chunk.toString();
+      stderr += value;
+      errorBuffer += value;
+      const lines = errorBuffer.split(/[\r\n]+/);
+      errorBuffer = lines.pop() || "";
+      for (const line of lines) onErrorLine?.(line);
+    });
     child.on("error", reject);
     child.on("close", code => code === 0
       ? resolve(stdout)
@@ -68,14 +76,18 @@ async function search(query, screenshot) {
   catch { throw new Error("CPORN search returned invalid JSON."); }
 }
 
-async function getGrabnWatchQualities(url) {
-  const output = await runProcess("python3", [grabnwatchScript, url]);
+async function getGrabnWatchQualities(url, onAttempt) {
+  const output = await runProcess("python3", [grabnwatchScript, url], undefined, line => {
+    if (line.startsWith("CPORN_GRAB_PROGRESS:")) onAttempt?.(line.slice(20));
+  });
   try { return JSON.parse(output).qualities || []; }
   catch { throw new Error("GrabnWatch returned invalid quality data."); }
 }
 
-async function extractGrabnWatchUrl(url, quality) {
-  const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality]);
+async function extractGrabnWatchUrl(url, quality, onAttempt) {
+  const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality], undefined, line => {
+    if (line.startsWith("CPORN_GRAB_PROGRESS:")) onAttempt?.(line.slice(20));
+  });
   const value = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
   if (!value) throw new Error("GrabnWatch did not return a direct video URL.");
   return value;
@@ -196,9 +208,13 @@ export default {
 
       let directUrl;
       if (ctx._cpornQuality) {
-        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality);
+        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality, attempt => {
+          void editStatus("🔄 CPORN — " + attempt);
+        });
       } else {
-        const qualities = await getGrabnWatchQualities(url);
+        const qualities = await getGrabnWatchQualities(url, attempt => {
+          void editStatus("🔄 CPORN — " + attempt);
+        });
         if (!qualities.length) throw new Error("GrabnWatch did not show any downloadable qualities.");
         const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. Selection expires after 20 minutes."].join("\n");
         const prompt = await sock.sendMessage(chat, { text: promptText });
