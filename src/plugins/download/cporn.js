@@ -6,8 +6,10 @@ import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const searchScript = fileURLToPath(new URL("../../../scripts/cporn_search.py", import.meta.url));
 const extractScript = fileURLToPath(new URL("../../../scripts/cporn_extract.py", import.meta.url));
+const grabnwatchScript = fileURLToPath(new URL("../../../scripts/cporn_grabnwatch.py", import.meta.url));
 const directDownloader = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
 const pending = new Map();
+const qualityPending = new Map();
 const active = new Set();
 const TTL = 20 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 2_000_000_000;
@@ -64,6 +66,19 @@ async function search(query, screenshot) {
   const output = await runProcess("python3", [searchScript, query, screenshot]);
   try { return JSON.parse(output); }
   catch { throw new Error("CPORN search returned invalid JSON."); }
+}
+
+async function getGrabnWatchQualities(url) {
+  const output = await runProcess("python3", [grabnwatchScript, url]);
+  try { return JSON.parse(output).qualities || []; }
+  catch { throw new Error("GrabnWatch returned invalid quality data."); }
+}
+
+async function extractGrabnWatchUrl(url, quality) {
+  const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality]);
+  const value = output.split(/\\r?\\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
+  if (!value) throw new Error("GrabnWatch did not return a direct video URL.");
+  return value;
 }
 
 async function extractDirectUrl(url) {
