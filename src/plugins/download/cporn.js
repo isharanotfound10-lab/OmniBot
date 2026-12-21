@@ -116,6 +116,20 @@ export default {
     const stateKey = sessionKey(ctx, fallbackKey(ctx));
     const current = pending.get(stateKey);
 
+    if (args[0]?.toLowerCase() === "reply" && qualityPending.has(stateKey)) {
+      const choice = qualityPending.get(stateKey);
+      if (Date.now() - choice.createdAt > TTL) {
+        qualityPending.delete(stateKey);
+        return reply("⌛ CPORN quality selection expired. Search again.");
+      }
+      const answer = args.slice(1).join(" ").trim();
+      if (!/^\\d+$/.test(answer)) return reply("❌ Reply with a quality number.");
+      const index = Number(answer) - 1;
+      if (index < 0 || index >= choice.qualities.length) return reply("❌ Choose a quality from 1 to " + choice.qualities.length + ".");
+      qualityPending.delete(stateKey);
+      return this.execute({ ...ctx, args: [choice.url], _cpornQuality: choice.qualities[index].label });
+    }
+
     if (args[0]?.toLowerCase() === "reply") {
       if (!current || Date.now() - current.createdAt > TTL) {
         pending.delete(stateKey);
@@ -180,8 +194,19 @@ export default {
       statusKey = status?.key;
       if (selected) await removeMessage(sock, chat, msg?.key);
 
-      const directUrl = await extractDirectUrl(url);
-      await editStatus("⬇️ CPORN — direct video source found. Starting download…");
+      let directUrl;
+      if (ctx._cpornQuality) {
+        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality);
+      } else {
+        const qualities = await getGrabnWatchQualities(url);
+        if (!qualities.length) throw new Error("GrabnWatch did not show any downloadable qualities.");
+        const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. Selection expires after 20 minutes."].join("\\n");
+        const prompt = await sock.sendMessage(chat, { text: promptText });
+        storeSession(qualityPending, key, prompt?.key, { url, qualities, createdAt: Date.now() });
+        await editStatus("✅ CPORN video submitted to GrabnWatch. Choose a quality from the message above.");
+        return;
+      }
+      await editStatus("⬇️ CPORN — " + ctx._cpornQuality + " source found. Starting download…");
       let lastPercent = -1;
       const downloaded = await downloadDirect(directUrl, url, workDir, (percent, done, total) => {
         const now = Date.now();
