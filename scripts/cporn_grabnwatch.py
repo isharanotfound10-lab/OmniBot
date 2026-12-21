@@ -30,8 +30,6 @@ def setup_tab(context, video_url, index, screenshot_path):
         except Exception:
             pass
 
-    context.route("**/*", guard_request)
-
     def close_popup(popup):
         try:
             popup.close()
@@ -68,6 +66,21 @@ def interactive(browser, video_url, quality, screenshot_path):
     context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950})
     pages = []
     last_error = None
+    def guard_request(route):
+        host = (urlparse(route.request.url).hostname or "").lower()
+        blocked = any(term in host for term in (
+            "livejasmin.com", "doubleclick.net", "googlesyndication.com",
+            "popads.net", "propellerads.com"
+        ))
+        try:
+            if blocked:
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:
+            pass
+
+    context.route("**/*", guard_request)
     try:
         # Open and submit in five independent tabs. Each remains alive while the
         # user chooses a quality, avoiding a second GrabnWatch submission.
