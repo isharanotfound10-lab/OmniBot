@@ -93,6 +93,52 @@ async function extractGrabnWatchUrl(url, quality, screenshotPath, onAttempt) {
   return value;
 }
 
+function startGrabnWatchSession(url, screenshotPath, onAttempt) {
+  const child = spawn("python3", [grabnwatchScript, url, "--interactive", "--screenshot", screenshotPath], { stdio: ["pipe", "pipe", "pipe"] });
+  let buffer = "", stderr = "", qualityResolve, qualityReject, urlResolve, urlReject;
+  const qualitiesReady = new Promise((resolve, reject) => { qualityResolve = resolve; qualityReject = reject; });
+  const directUrlReady = new Promise((resolve, reject) => { urlResolve = resolve; urlReject = reject; });
+  child.stdout.on("data", chunk => {
+    buffer += chunk.toString();
+    const lines = buffer.split(/[\r\n]+/);
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      if (line.startsWith("QUALITIES:")) {
+        try { qualityResolve(JSON.parse(line.slice(9))); }
+        catch (error) { qualityReject(error); }
+      } else if (line.startsWith("DIRECT_URL:")) {
+        urlResolve(line.slice(11).trim());
+      }
+    }
+  });
+  child.stderr.on("data", chunk => {
+    const value = chunk.toString();
+    stderr = (stderr + value).slice(-3000);
+    for (const line of value.split(/[\r\n]+/)) {
+      if (line.startsWith("CPORN_GRAB_PROGRESS:")) onAttempt?.(line.slice(20));
+    }
+  });
+  child.on("error", error => { qualityReject(error); urlReject(error); });
+  child.on("close", code => {
+    if (code !== 0) {
+      const error = new Error((stderr || "GrabnWatch session exited with code " + code).trim().slice(-1100));
+      qualityReject(error);
+      urlReject(error);
+    } else {
+      urlReject(new Error("GrabnWatch session closed without returning a media URL."));
+    }
+  });
+  return {
+    child, screenshotPath,
+    qualities: qualitiesReady,
+    select(label) {
+      child.stdin.write(String(label) + "\n");
+      return directUrlReady;
+    },
+    close() { try { child.kill(); } catch {} }
+  };
+}
+
 async function extractDirectUrl(url) {
   const output = await runProcess("python3", [extractScript, url]);
   const value = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
@@ -139,7 +185,7 @@ export default {
       const index = Number(answer) - 1;
       if (index < 0 || index >= choice.qualities.length) return reply("❌ Choose a quality from 1 to " + choice.qualities.length + ".");
       qualityPending.delete(stateKey);
-      return this.execute({ ...ctx, args: [choice.url], _cpornQuality: choice.qualities[index].label });
+      return this.execute({ ...ctx, args: [choice.url], _cpornQuality: choice.qualities[index].label, _cpornGrabSession: choice.session });
     }
 
     if (args[0]?.toLowerCase() === "reply") {
@@ -201,26 +247,31 @@ export default {
     const selected = Boolean(ctx._cpornSelection);
     let statusKey = null;
     let lastProgressAt = 0;
+    let keepWorkDir = false;
     try {
       const status = await reply("📨 CPORN — sending selected video URL to GrabnWatch…");
       statusKey = status?.key;
       if (selected) await removeMessage(sock, chat, msg?.key);
 
-      const grabScreenshot = path.join(workDir, "cporn-grabnwatch-last.png");
+      const grabScreenshot = ctx._cpornGrabSession?.screenshotPath || path.join(workDir, "cporn-grabnwatch-last.png");
       let directUrl;
-      if (ctx._cpornQuality) {
-        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality, grabScreenshot, attempt => {
-          void editStatus("🔄 CPORN — " + attempt);
-        });
+      if (ctx._cpornGrabSession) {
+        directUrl = await ctx._cpornGrabSession.select(ctx._cpornQuality);
       } else {
-        const qualities = await getGrabnWatchQualities(url, grabScreenshot, attempt => {
+        const grabSession = startGrabnWatchSession(url, grabScreenshot, attempt => {
           void editStatus("🔄 CPORN — " + attempt);
         });
-        if (!qualities.length) throw new Error("GrabnWatch did not show any downloadable qualities.");
-        const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. Selection expires after 20 minutes."].join("\n");
+        const qualities = await grabSession.qualities;
+        if (!qualities.length) {
+          grabSession.close();
+          throw new Error("GrabnWatch did not show any downloadable qualities.");
+        }
+        const promptText = ["🎞️ CPORN — choose video quality", "", ...qualities.map((item, index) => (index + 1) + ". " + item.label), "", "Reply to this message with the quality number. GrabnWatch tabs will stay open while you choose. Selection expires after 20 minutes."].join("\n");
         const prompt = await sock.sendMessage(chat, { text: promptText });
-        storeSession(qualityPending, key, prompt?.key, { url, qualities, createdAt: Date.now() });
-        await editStatus("✅ CPORN video submitted to GrabnWatch. Choose a quality from the message above.");
+        storeSession(qualityPending, key, prompt?.key, { url, qualities, session: grabSession, createdAt: Date.now() });
+        keepWorkDir = true;
+        grabSession.workDir = workDir;
+        await editStatus("✅ CPORN quality options are ready. GrabnWatch is staying open while you choose.");
         return;
       }
       await editStatus("⬇️ CPORN — " + ctx._cpornQuality + " source found. Starting download…");
@@ -256,7 +307,8 @@ export default {
     } catch (error) {
       await editStatus("❌ CPORN download failed.\n" + String(error.message || error).slice(0, 850));
       try {
-        const screenshot = await readFile(path.join(workDir, "cporn-grabnwatch-last.png"));
+        const screenshotPath = ctx._cpornGrabSession?.screenshotPath || path.join(workDir, "cporn-grabnwatch-last.png");
+        const screenshot = await readFile(screenshotPath);
         await sock.sendMessage(chat, {
           image: screenshot,
           caption: "📸 CPORN — last GrabnWatch page seen before the failure."
@@ -264,6 +316,13 @@ export default {
       } catch {}
     } finally {
       await rm(workDir, { recursive: true, force: true });
+      if (ctx._cpornGrabSession?.workDir) {
+        ctx._cpornGrabSession.close();
+        await rm(ctx._cpornGrabSession.workDir, { recursive: true, force: true });
+      } else if (!keepWorkDir) {
+        // workDir is removed below for ordinary download paths.
+      }
+      if (!keepWorkDir) await rm(workDir, { recursive: true, force: true });
       active.delete(key);
     }
 
