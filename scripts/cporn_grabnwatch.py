@@ -3,6 +3,7 @@ import json
 import re
 import sys
 import time
+import os
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
@@ -11,7 +12,7 @@ GRAB_URL = "https://grabnwatch.com/cartoonporn.com"
 MAX_ATTEMPTS = 5
 
 
-def extract_once(browser, video_url, quality):
+def extract_once(browser, video_url, quality, screenshot_path):
     context = browser.new_context(
         user_agent=UA,
         viewport={"width": 1365, "height": 950}
@@ -86,6 +87,13 @@ def extract_once(browser, video_url, quality):
         if media.scheme != "https" or not media.hostname:
             raise RuntimeError("GrabnWatch returned an invalid media URL.")
         return {"direct_url": media_url}
+    except Exception:
+        # Preserve the last visible GrabnWatch state before the failed attempt closes.
+        try:
+            page.screenshot(path=screenshot_path, full_page=True, timeout=10000)
+        except Exception:
+            pass
+        raise
     finally:
         try:
             context.close()
@@ -97,7 +105,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("video_url")
     parser.add_argument("--quality", default="")
+    parser.add_argument("--screenshot", default="")
     args = parser.parse_args()
+    screenshot_path = args.screenshot or os.path.abspath("cporn-grabnwatch-last.png")
     parsed = urlparse(args.video_url)
     if parsed.scheme != "https" or parsed.hostname not in {"www.cartoonporn.com", "cartoonporn.com"}:
         raise ValueError("Only HTTPS CartoonPorn video URLs are supported.")
@@ -109,7 +119,7 @@ def main():
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 print('CPORN_GRAB_PROGRESS:Attempt ' + str(attempt) + '/' + str(MAX_ATTEMPTS) + ': opening GrabnWatch and submitting URL', file=sys.stderr, flush=True)
                 try:
-                    result = extract_once(browser, args.video_url, args.quality)
+                    result = extract_once(browser, args.video_url, args.quality, screenshot_path)
                     if args.quality:
                         print("DIRECT_URL:" + result["direct_url"])
                     else:
