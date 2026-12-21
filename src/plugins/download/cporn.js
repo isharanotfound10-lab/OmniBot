@@ -76,16 +76,16 @@ async function search(query, screenshot) {
   catch { throw new Error("CPORN search returned invalid JSON."); }
 }
 
-async function getGrabnWatchQualities(url, onAttempt) {
-  const output = await runProcess("python3", [grabnwatchScript, url], undefined, line => {
+async function getGrabnWatchQualities(url, screenshotPath, onAttempt) {
+  const output = await runProcess("python3", [grabnwatchScript, url, "--screenshot", screenshotPath], undefined, line => {
     if (line.startsWith("CPORN_GRAB_PROGRESS:")) onAttempt?.(line.slice(20));
   });
   try { return JSON.parse(output).qualities || []; }
   catch { throw new Error("GrabnWatch returned invalid quality data."); }
 }
 
-async function extractGrabnWatchUrl(url, quality, onAttempt) {
-  const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality], undefined, line => {
+async function extractGrabnWatchUrl(url, quality, screenshotPath, onAttempt) {
+  const output = await runProcess("python3", [grabnwatchScript, url, "--quality", quality, "--screenshot", screenshotPath], undefined, line => {
     if (line.startsWith("CPORN_GRAB_PROGRESS:")) onAttempt?.(line.slice(20));
   });
   const value = output.split(/\r?\n/).find(line => line.startsWith("DIRECT_URL:"))?.slice(11).trim();
@@ -206,13 +206,14 @@ export default {
       statusKey = status?.key;
       if (selected) await removeMessage(sock, chat, msg?.key);
 
+      const grabScreenshot = path.join(workDir, "cporn-grabnwatch-last.png");
       let directUrl;
       if (ctx._cpornQuality) {
-        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality, attempt => {
+        directUrl = await extractGrabnWatchUrl(url, ctx._cpornQuality, grabScreenshot, attempt => {
           void editStatus("🔄 CPORN — " + attempt);
         });
       } else {
-        const qualities = await getGrabnWatchQualities(url, attempt => {
+        const qualities = await getGrabnWatchQualities(url, grabScreenshot, attempt => {
           void editStatus("🔄 CPORN — " + attempt);
         });
         if (!qualities.length) throw new Error("GrabnWatch did not show any downloadable qualities.");
@@ -254,6 +255,13 @@ export default {
       await editStatus("✅ CPORN video sent successfully.");
     } catch (error) {
       await editStatus("❌ CPORN download failed.\n" + String(error.message || error).slice(0, 850));
+      try {
+        const screenshot = await readFile(path.join(workDir, "cporn-grabnwatch-last.png"));
+        await sock.sendMessage(chat, {
+          image: screenshot,
+          caption: "📸 CPORN — last GrabnWatch page seen before the failure."
+        });
+      } catch {}
     } finally {
       await rm(workDir, { recursive: true, force: true });
       active.delete(key);
