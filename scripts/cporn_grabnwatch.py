@@ -67,6 +67,10 @@ def extract_once(browser, video_url, quality, screenshot_path):
             raise RuntimeError("GrabnWatch loaded but returned no quality options.")
 
         if not quality:
+            try:
+                page.screenshot(path=screenshot_path, full_page=True, timeout=10000)
+            except Exception:
+                pass
             return {"qualities": qualities}
 
         selected = next((q for q in qualities if q["label"].lower() == quality.lower()), None)
@@ -86,6 +90,10 @@ def extract_once(browser, video_url, quality, screenshot_path):
         media = urlparse(media_url)
         if media.scheme != "https" or not media.hostname:
             raise RuntimeError("GrabnWatch returned an invalid media URL.")
+        try:
+            page.screenshot(path=screenshot_path, full_page=True, timeout=10000)
+        except Exception:
+            pass
         return {"direct_url": media_url}
     except Exception:
         # Preserve the last visible GrabnWatch state before the failed attempt closes.
