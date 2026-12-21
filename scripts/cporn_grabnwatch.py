@@ -53,7 +53,7 @@ def main():
                 code = control.locator("code").first
             code.wait_for(state="visible", timeout=15000)
             command = code.inner_text()
-            urls = re.findall(r"https?://[^\s"'<>]+", command)
+            urls = re.findall(r"""https?://[^\s"'<>]+""", command)
             if not urls:
                 raise RuntimeError("GrabnWatch did not expose a media URL in its manual download command.")
             media_url = urls[-1].replace("&amp;", "&")
