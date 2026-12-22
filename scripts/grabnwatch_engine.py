@@ -19,7 +19,7 @@ def main() -> None:
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError("Only HTTPS video-page URLs are supported.")
 
-    entry = "https://grabnwatch.com/" + parsed.hostname
+    entry = "https://grabnwatch.com/" + parsed.hostname.removeprefix("www.")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context()
@@ -79,5 +79,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print("GrabnWatch extraction failed: " + str(exc), file=sys.stderr)
+        print("Video source extraction failed: " + str(exc), file=sys.stderr)
         sys.exit(1)
