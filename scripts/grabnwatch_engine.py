@@ -11,6 +11,10 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 
+UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("video_url")
@@ -21,13 +25,23 @@ def main() -> None:
 
     entry = "https://grabnwatch.com/" + parsed.hostname.removeprefix("www.")
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        context = browser.new_context()
+        # Match the browser configuration used by .testss so differences in
+        # User-Agent and Chromium launch flags do not affect this comparison.
+        browser = pw.chromium.launch(
+            headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"]
+        )
+        context = browser.new_context(
+            user_agent=UA,
+            viewport={"width": 1440, "height": 1000},
+            ignore_https_errors=False,
+        )
         page = context.new_page()
         page.set_default_timeout(15000)
         page.on("popup", lambda popup: popup.close())
         try:
             page.goto(entry, wait_until="domcontentloaded", timeout=60000)
+            # Use the same short settle delay as .testss before inspecting DOM.
+            page.wait_for_timeout(3000)
             # Give the page up to 15 seconds for its URL field to become visible.
             # This waits for the real form; it does not attempt to solve or bypass
             # any browser-verification or access challenge.
@@ -96,11 +110,11 @@ def main() -> None:
 
             for item in qualities:
                 command = item["command"]
-                url_match = re.search(r'-i\s+["\'](https?://[^"\']+)["\']', command)
-                headers_match = re.search(r"-headers\s+\$?'((?:\\.|[^'])*)'", command)
+                url_match = re.search(r'-i\\s+["\\'](https?://[^"\\']+)["\\']', command)
+                headers_match = re.search(r"-headers\\s+\\$?'((?:\\\\.|[^'])*)'", command)
                 item["direct_url"] = url_match.group(1) if url_match else ""
                 raw_headers = headers_match.group(1) if headers_match else ""
-                item["headers"] = raw_headers.replace(r"\r", "\r").replace(r"\n", "\n")
+                item["headers"] = raw_headers.replace(r"\\r", "\\r").replace(r"\\n", "\\n")
                 item.pop("command", None)
                 item.pop("panelPresent", None)
                 media = urlparse(item["direct_url"]) if item["direct_url"] else None
