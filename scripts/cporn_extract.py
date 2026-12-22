@@ -128,13 +128,24 @@ def main():
             last_error = "No direct video URL was exposed."
             for attempt in range(1, 6):
                 if attempt > 1:
-                    print(f"RETRY:{attempt}/5:Refreshing video page", flush=True)
+                    print(f"RETRY:{attempt}/5:Reopening video page", flush=True)
+                try:
+                    # Wait only for the navigation commit. Waiting for DOMContentLoaded
+                    # inside goto can fail if the site immediately starts another
+                    # navigation (for example, an ad redirect blocked by our route guard).
+                    page.goto(args.url, wait_until="commit", timeout=60000)
                     try:
-                        page.reload(wait_until="domcontentloaded", timeout=60000)
+                        page.wait_for_load_state("domcontentloaded", timeout=15000)
                     except Exception:
-                        page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
-                else:
-                    page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+                        pass
+                    if page.url.startswith("chrome-error://"):
+                        raise RuntimeError("Chromium displayed its internal navigation error page.")
+                except Exception as nav_exc:
+                    last_error = f"Page navigation failed on attempt {attempt}/5: {nav_exc}"
+                    print("NAVIGATION_RETRY:" + last_error, flush=True)
+                    if attempt < 5:
+                        continue
+                    raise RuntimeError(last_error)
 
                 # Handle the exact age-verification control if it is present.
                 click_age_gate(page)
