@@ -1,5 +1,5 @@
 import argparse,base64,json,re,secrets,subprocess,sys,time,threading
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler,HTTPServer
 from urllib.parse import urlparse,parse_qs
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -8,7 +8,7 @@ class App:
  def __init__(self,port,token):
   self.port=port;self.token=token;self.lock=threading.RLock();self.pw=sync_playwright().start();self.browser=self.pw.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"]);self.context=self.browser.new_context(viewport={"width":1280,"height":800});self.page=self.context.new_page();self.page.goto("https://example.com",wait_until="domcontentloaded",timeout=45000);self.tunnel=None
  def tree(self):
-  return self.page.evaluate("""()=>{let count=0;window.__omniSeq=window.__omniSeq||0;function walk(e,d){if(!e||d>9||count>1800)return null;let id=e.getAttribute('data-omni-id');if(!id){id=String(++window.__omniSeq);e.setAttribute('data-omni-id',id)}count++;let children=[];for(let c of e.children){let n=walk(c,d+1);if(n)children.push(n)}return{id,tag:e.tagName.toLowerCase(),children}}let n=walk(document.body||document.documentElement,0);return{tree:n?[n]:[],count}}""")
+  return self.page.evaluate("""()=>{let count=0;window.__omniSeq=window.__omniSeq||0;function walk(e,d){if(!e||d>16||count>4000)return null;let id=e.getAttribute('data-omni-id');if(!id){id=String(++window.__omniSeq);e.setAttribute('data-omni-id',id)}count++;let children=[];for(let c of e.children){let n=walk(c,d+1);if(n)children.push(n)}return{id,tag:e.tagName.toLowerCase(),children}}let n=walk(document.body||document.documentElement,0);return{tree:n?[n]:[],count}}""")
  def element(self,i):
   return self.page.evaluate("""id=>{let e=document.querySelector('[data-omni-id="'+CSS.escape(id)+'"]');if(!e)return null;let attrs={};for(let a of e.attributes)if(a.name!=='data-omni-id')attrs[a.name]=a.value;let urls=[];for(let k of ['src','href','data-src','data-video','poster','content'])if(attrs[k]&&/^https?:/i.test(attrs[k]))urls.push(attrs[k]);if(e.currentSrc)urls.push(e.currentSrc);if(e.src)urls.push(e.src);return{id,tag:e.tagName.toLowerCase(),attrs,urls:[...new Set(urls)]}}""",i)
  def pick(self,x,y):
@@ -55,13 +55,15 @@ class H(BaseHTTPRequestHandler):
     if p=="/api/select":
      u=d.get("url","")
      if urlparse(u).scheme not in ("http","https"):raise ValueError("Invalid URL")
-     print("SELECTED:"+json.dumps({"url":u,"referer":d.get("referer") or app.page.url}),flush=True);return self.out({"ok":True})
+     cookies=app.context.cookies([u])
+     cookie_data=[{"name":c["name"],"value":c["value"],"domain":c.get("domain"),"path":c.get("path","/"),"secure":c.get("secure",False)} for c in cookies]
+     print("SELECTED:"+json.dumps({"url":u,"referer":d.get("referer") or app.page.url,"cookies":cookie_data}),flush=True);return self.out({"ok":True})
    return self.out({"error":"Not found"},404)
   except Exception as e:return self.out({"error":str(e)[:500]},400)
 def main():
  global app
  a=argparse.ArgumentParser();a.add_argument("--port",type=int,required=True);a.add_argument("--token",required=True);x=a.parse_args();app=App(x.port,x.token)
- s=ThreadingHTTPServer(("127.0.0.1",x.port),H);s.daemon_threads=True
+ s=HTTPServer(("127.0.0.1",x.port),H);s.daemon_threads=True
  app.tunnel=subprocess.Popen(["cloudflared","tunnel","--no-autoupdate","--url","http://127.0.0.1:"+str(x.port)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
  end=time.time()+50;url=None
  while time.time()<end:
