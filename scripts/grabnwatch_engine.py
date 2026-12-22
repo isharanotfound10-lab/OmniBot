@@ -28,12 +28,20 @@ def main() -> None:
         page.on("popup", lambda popup: popup.close())
         try:
             page.goto(entry, wait_until="domcontentloaded", timeout=60000)
-            # The service has changed its form markup before; discover the URL
-            # field by stable attributes instead of relying on one generated ID.
-            candidates = page.locator(
+            # Give the page up to 15 seconds for its URL field to become visible.
+            # This waits for the real form; it does not attempt to solve or bypass
+            # any browser-verification or access challenge.
+            input_selector = (
                 'input#video_url, input[name="video_url"], input[name="url"], '
                 'input[type="url"], input[type="text"]'
             )
+            page.wait_for_function("""selector => [...document.querySelectorAll(selector)].some(node =>
+                !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length) &&
+                !node.disabled
+            )""", arg=input_selector, timeout=15000)
+            # The service has changed its form markup before; discover the URL
+            # field by stable attributes instead of relying on one generated ID.
+            candidates = page.locator(input_selector)
             field = None
             for candidate in candidates.all():
                 try:
