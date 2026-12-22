@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 from playwright.sync_api import sync_playwright
@@ -12,26 +13,38 @@ ALLOWED_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 CONTAINER = "#list_videos_videos_list_search_result_items"
 CARD = ".item.thumb"
 
-# Click only the site's explicit age-verification continuation button when it
-# appears. This opens the site's age-check flow; it does not solve or bypass it.
-AGE_VERIFY_CLICKER = r"""() => {
-    const selector = 'button#agego-cta-verify';
-    const clickIfPresent = () => {
-        for (const button of document.querySelectorAll(selector)) {
-            if (!(button instanceof HTMLButtonElement) || button.disabled) continue;
-            if (button.dataset.omnibotAgeVerifyClicked === '1') continue;
-            button.dataset.omnibotAgeVerifyClicked = '1';
-            button.click();
-        }
-    };
-    const start = () => {
-        clickIfPresent();
-        const observer = new MutationObserver(clickIfPresent);
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-    };
-    if (document.documentElement) start();
-    else document.addEventListener('DOMContentLoaded', start, { once: true });
-}"""
+# Detect the exact age-verification control in the main document or any iframe.
+AGE_VERIFY_SELECTOR = "button#agego-cta-verify"
+
+
+def click_age_verification_if_present(page):
+    clicked = False
+    for frame in list(page.frames):
+        try:
+            buttons = frame.locator(AGE_VERIFY_SELECTOR)
+            for index in range(buttons.count()):
+                button = buttons.nth(index)
+                if button.is_visible() and button.is_enabled():
+                    button.click(timeout=2500)
+                    clicked = True
+                    page.wait_for_timeout(500)
+        except Exception:
+            # Frames can detach or navigate while the age gate is being handled.
+            continue
+    return clicked
+
+
+def wait_for_results_and_age_gate(page, timeout_ms=45000):
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        click_age_verification_if_present(page)
+        try:
+            if page.locator(CONTAINER + " " + CARD).count() > 0:
+                return
+        except Exception:
+            pass
+        page.wait_for_timeout(300)
+    raise TimeoutError("CartoonPorn search results did not appear after checking for the age-verification button.")
 
 
 def slugify(value):
@@ -120,21 +133,19 @@ def main():
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950}, device_scale_factor=1)
         page = context.new_page()
         page.set_default_timeout(25000)
-        # Click the age-verification continuation button whenever the page injects it.
-        page.add_init_script(AGE_VERIFY_CLICKER)
         try:
             page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
+            # Poll both the result list and the exact age-gate button. The button
+            # may live in a cross-origin iframe, so inspect each Playwright frame.
+            wait_for_results_and_age_gate(page, timeout_ms=45000)
             container = page.locator(CONTAINER)
-            container.wait_for(state="visible", timeout=45000)
-            page.wait_for_function("""selector => {
-                const root = document.querySelector(selector);
-                return !!root && root.querySelectorAll('.item.thumb').length > 0;
-            }""", arg=CONTAINER, timeout=45000)
+            container.wait_for(state="visible", timeout=15000)
             page.wait_for_timeout(1200)
 
             # Trigger lazy loading all the way to the bottom before reading or
             # screenshotting the results, then capture the fully populated list.
             load_lazy_results(page, container)
+            click_age_verification_if_present(page)
             page.wait_for_timeout(700)
 
             rows = container.locator(CARD).evaluate_all("""cards => cards.map(card => {
