@@ -75,7 +75,7 @@ async function beginGrab(ctx, videoUrl, title) {
     const output = await runProcess("python3", [grabScript, videoUrl]);
     const data = JSON.parse(output);
     const qualities = (data.qualities || []).filter(item => item.label && item.direct_url);
-    if (!qualities.length) throw new Error("GrabnWatch did not expose usable FFmpeg links. The manual links may be ad-gated or unavailable.");
+    if (!qualities.length) throw new Error("No usable download link was provided for this video.");
     const prompt = await sock.sendMessage(chat, { text: qualityMenu(qualities) });
     storeSession(pending, key, prompt?.key, {
       stage: "quality", title, videoUrl, qualities, workDir,
@@ -101,7 +101,7 @@ function formatBytes(value) {
 }
 
 function expectedBytes(label) {
-  const match = String(label || "").match(/([\\d.]+)\\s*(KB|MB|GB|TB)/i);
+  const match = String(label || "").match(/([\d.]+)\s*(KB|MB|GB|TB)/i);
   if (!match) return 0;
   const power = { KB: 1, MB: 2, GB: 3, TB: 4 }[match[2].toUpperCase()];
   return Number(match[1]) * (1024 ** power);
@@ -113,8 +113,8 @@ async function downloadQuality(ctx, current, index) {
   const workDir = current.workDir;
   const outputPath = path.join(workDir, "video-" + quality.label.replace(/[^a-z0-9]+/gi, "-") + ".mp4");
   const source = new URL(current.videoUrl);
-  const rawHeaders = quality.headers || `Referer: ${current.videoUrl}\\r\\nOrigin: ${source.origin}\\r\\n`;
-  const headers = rawHeaders.split(/\\r?\\n/).map(line => line.trim()).filter(line => line.includes(":"));
+  const rawHeaders = quality.headers || `Referer: ${current.videoUrl}\r\nOrigin: ${source.origin}\r\n`;
+  const headers = rawHeaders.split(/\r?\n/).map(line => line.trim()).filter(line => line.includes(":"));
   const status = await reply("📥 Download starting…");
   let previousBytes = 0;
   let previousAt = Date.now();
@@ -131,7 +131,7 @@ async function downloadQuality(ctx, current, index) {
       previousAt = now;
       const percent = total ? ` · ${Math.min(100, currentSize / total * 100).toFixed(1)}%` : "";
       await sock.sendMessage(chat, {
-        text: `📥 Downloading ${quality.label}\\n${formatBytes(currentSize)} downloaded${total ? " / " + formatBytes(total) : ""}${percent}\\nSpeed: ${formatBytes(speed)}/s`,
+        text: `📥 Downloading ${quality.label}\n${formatBytes(currentSize)} downloaded${total ? " / " + formatBytes(total) : ""}${percent}\nSpeed: ${formatBytes(speed)}/s`,
         edit: status.key
       });
     } catch {} finally { updating = false; }
@@ -157,7 +157,7 @@ async function downloadQuality(ctx, current, index) {
     }, { quoted: msg });
     if (status?.key) await sock.sendMessage(chat, { text: "✅ Download complete and sent.", edit: status.key });
   } catch (error) {
-    const message = "❌ Video download failed.\\n" + String(error.message || error).slice(0, 800);
+    const message = "❌ Video download failed.\n" + String(error.message || error).slice(0, 800);
     if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
     else await reply(message);
   } finally {
@@ -171,7 +171,7 @@ export default {
   name: "cporn",
   aliases: [],
   category: "download",
-  description: "Search CartoonPorn and download selected videos through the reusable GrabnWatch engine",
+  description: "Search and download selected videos",
   async execute(ctx) {
     const { args, reply, sock, chat, msg, config } = ctx;
     const input = args.join(" ").trim();
