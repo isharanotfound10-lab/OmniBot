@@ -65,7 +65,16 @@ async function extractDirectUrl(videoPageUrl) {
   return directUrl;
 }
 
-async function downloadVideo(directUrl, videoPageUrl, workDir) {
+function safeVideoFilename(title) {
+  const safe = String(title || "cartoonporn-video")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+  return (safe || "cartoonporn-video") + ".mp4";
+}
+
+async function downloadVideo(directUrl, videoPageUrl, workDir, title) {
   const output = await runProcess("python3", [
     downloadScript, directUrl, "-o", workDir, "--connections", "32", "--referer", videoPageUrl
   ]);
@@ -76,6 +85,7 @@ async function downloadVideo(directUrl, videoPageUrl, workDir) {
   if (!info.isFile() || info.size <= 0 || info.size !== result.size) {
     throw new Error("Downloaded video is empty or incomplete.");
   }
+  if (!path.extname(result.filename || "")) result.filename = safeVideoFilename(title);
   return result;
 }
 
@@ -117,7 +127,7 @@ export default {
           edit: status.key
         });
 
-        const result = await downloadVideo(directUrl, selected.url, workDir);
+        const result = await downloadVideo(directUrl, selected.url, workDir, selected.title);
         const info = await stat(result.path);
         const sent = await sock.sendMessage(chat, {
           document: { url: result.path },
@@ -162,7 +172,7 @@ export default {
         status = await reply("🎬 CPORN — opening video and activating its player…");
         const directUrl = await extractDirectUrl(url);
         if (status?.key) await sock.sendMessage(chat, { text: "🔗 Direct video stream found. Downloading…", edit: status.key });
-        const result = await downloadVideo(directUrl, url, workDir);
+        const result = await downloadVideo(directUrl, url, workDir, "cartoonporn-video");
         const sent = await sock.sendMessage(chat, {
           document: { url: result.path },
           mimetype: result.mimetype || "video/mp4",
