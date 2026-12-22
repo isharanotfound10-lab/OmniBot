@@ -84,9 +84,29 @@ def main() -> None:
             }""")
             if not submitted:
                 raise RuntimeError("The video URL field is not inside a submit form.")
-            page.locator(".result-links.media-download-controls").wait_for(
-                state="attached", timeout=15000
-            )
+            try:
+                page.wait_for_function(
+                    "() => document.querySelector('.result-links.media-download-controls') "
+                    "|| document.querySelector('.media-quality-control')",
+                    timeout=60000,
+                )
+            except Exception as wait_error:
+                diagnostics = page.evaluate("""() => ({
+                    title: document.title,
+                    url: location.href,
+                    body: (document.body?.innerText || '').slice(0, 1800),
+                    forms: [...document.forms].map(form => ({
+                        action: form.action, method: form.method,
+                        inputs: [...form.querySelectorAll('input')].map(input => ({
+                            name: input.name, id: input.id, type: input.type,
+                            value: input.type === 'password' ? '[redacted]' : input.value
+                        }))
+                    }))
+                })""")
+                raise RuntimeError(
+                    "The processing page did not expose download results within 60 seconds. "
+                    f"Page diagnostics: {diagnostics!r}"
+                ) from wait_error
             page.wait_for_function(
                 "() => document.querySelectorAll('.media-quality-control').length > 0",
                 timeout=15000,
