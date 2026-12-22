@@ -111,6 +111,7 @@ def activate_player(page):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("url")
+    parser.add_argument("--failure-screenshot", required=True)
     args = parser.parse_args()
     parsed = urlparse(args.url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_PAGE_HOSTS or parsed.path == "/":
@@ -148,58 +149,67 @@ def main():
         page.on("response", lambda response: remember_request(response.request))
 
         try:
-            last_error = "No direct video URL was exposed."
-            for attempt in range(1, 6):
-                if attempt > 1:
-                    print(f"RETRY:{attempt}/5:Reopening video page", flush=True)
-                try:
-                    # Wait only for the navigation commit. Waiting for DOMContentLoaded
-                    # inside goto can fail if the site immediately starts another
-                    # navigation (for example, an ad redirect blocked by our route guard).
-                    page.goto(args.url, wait_until="commit", timeout=60000)
+            try:
+                last_error = "No direct video URL was exposed."
+                for attempt in range(1, 6):
+                    if attempt > 1:
+                        print(f"RETRY:{attempt}/5:Reopening video page", flush=True)
                     try:
-                        page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        # Wait only for the navigation commit. Waiting for DOMContentLoaded
+                        # inside goto can fail if the site immediately starts another
+                        # navigation (for example, an ad redirect blocked by our route guard).
+                        page.goto(args.url, wait_until="commit", timeout=60000)
+                        try:
+                            page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        except Exception:
+                            pass
+                        if page.url.startswith("chrome-error://"):
+                            raise RuntimeError("Chromium displayed its internal navigation error page.")
+                    except Exception as nav_exc:
+                        last_error = f"Page navigation failed on attempt {attempt}/5: {nav_exc}"
+                        print("NAVIGATION_RETRY:" + last_error, flush=True)
+                        if attempt < 5:
+                            continue
+                        raise RuntimeError(last_error)
+    
+                    # Handle the exact age-verification control if it is present.
+                    click_age_gate(page)
+    
+                    # Some pages have an optional "enter the site" overlay.
+                    try:
+                        entry = page.get_by_role("button", name=re.compile(r"enter the site", re.I)).first
+                        if entry.is_visible():
+                            entry.click(timeout=2500)
+                            page.wait_for_timeout(500)
                     except Exception:
                         pass
-                    if page.url.startswith("chrome-error://"):
-                        raise RuntimeError("Chromium displayed its internal navigation error page.")
-                except Exception as nav_exc:
-                    last_error = f"Page navigation failed on attempt {attempt}/5: {nav_exc}"
-                    print("NAVIGATION_RETRY:" + last_error, flush=True)
-                    if attempt < 5:
-                        continue
-                    raise RuntimeError(last_error)
-
-                # Handle the exact age-verification control if it is present.
-                click_age_gate(page)
-
-                # Some pages have an optional "enter the site" overlay.
+    
+                    try:
+                        page.locator("#kt_player, .fp-player").first.wait_for(state="attached", timeout=15000)
+                    except Exception as exc:
+                        last_error = f"Player container did not appear: {exc}"
+    
+                    activate_player(page)
+    
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        click_age_gate(page)
+                        direct_url = get_player_url(page, captured)
+                        if direct_url:
+                            print("DIRECT_URL:" + direct_url, flush=True)
+                            return
+                        page.wait_for_timeout(400)
+    
+                    last_error = f"Attempt {attempt}/5: player click did not expose a direct MP4 URL. {player_diagnostics(page)}"
+                raise RuntimeError(last_error + " Tried refreshing and clicking the player up to five times.")
+    
+            except Exception:
                 try:
-                    entry = page.get_by_role("button", name=re.compile(r"enter the site", re.I)).first
-                    if entry.is_visible():
-                        entry.click(timeout=2500)
-                        page.wait_for_timeout(500)
-                except Exception:
-                    pass
-
-                try:
-                    page.locator("#kt_player, .fp-player").first.wait_for(state="attached", timeout=15000)
-                except Exception as exc:
-                    last_error = f"Player container did not appear: {exc}"
-
-                activate_player(page)
-
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline:
-                    click_age_gate(page)
-                    direct_url = get_player_url(page, captured)
-                    if direct_url:
-                        print("DIRECT_URL:" + direct_url, flush=True)
-                        return
-                    page.wait_for_timeout(400)
-
-                last_error = f"Attempt {attempt}/5: player click did not expose a direct MP4 URL. {player_diagnostics(page)}"
-            raise RuntimeError(last_error + " Tried refreshing and clicking the player up to five times.")
+                    page.screenshot(path=args.failure_screenshot, full_page=True, animations="disabled", timeout=10000)
+                    print("FAIL_SCREENSHOT:" + args.failure_screenshot, file=sys.stderr, flush=True)
+                except Exception as screenshot_exc:
+                    print("FAIL_SCREENSHOT_ERROR:" + str(screenshot_exc), file=sys.stderr, flush=True)
+                raise
         finally:
             context.close()
             browser.close()
