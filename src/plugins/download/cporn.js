@@ -52,8 +52,8 @@ async function search(query, screenshot) {
   catch { throw new Error("CPORN search returned invalid JSON."); }
 }
 
-async function extractDirectUrl(videoPageUrl) {
-  const output = await runProcess("python3", [extractScript, videoPageUrl]);
+async function extractDirectUrl(videoPageUrl, screenshotPath) {
+  const output = await runProcess("python3", [extractScript, videoPageUrl, "--failure-screenshot", screenshotPath]);
   const match = output.match(/^DIRECT_URL:(https?:\/\/\S+)\s*$/m);
   if (!match) throw new Error("CPORN player did not return a direct video URL.");
   const directUrl = match[1];
@@ -63,6 +63,16 @@ async function extractDirectUrl(videoPageUrl) {
     throw new Error("CPORN returned an unexpected video host or URL.");
   }
   return directUrl;
+}
+
+async function sendFailureScreenshot(sock, chat, screenshotPath) {
+  try {
+    const screenshot = await readFile(screenshotPath);
+    if (screenshot.length) await sock.sendMessage(chat, {
+      image: screenshot,
+      caption: "📸 CPORN — last browser view before extraction failed."
+    });
+  } catch {}
 }
 
 function safeVideoFilename(title) {
@@ -121,7 +131,8 @@ export default {
       let status;
       try {
         status = await reply("🎬 CPORN — opening selected video and activating its player…");
-        const directUrl = await extractDirectUrl(selected.url);
+        const failureScreenshot = path.join(workDir, "cporn-last-seen.png");
+        const directUrl = await extractDirectUrl(selected.url, failureScreenshot);
         if (status?.key) await sock.sendMessage(chat, {
           text: "🔗 Direct video stream found. Downloading…",
           edit: status.key
@@ -149,6 +160,7 @@ export default {
           edit: status.key
         });
         else await reply("❌ CPORN download failed.\n" + detail.slice(0, 850));
+        await sendFailureScreenshot(sock, chat, path.join(workDir, "cporn-last-seen.png"));
       } finally {
         await rm(workDir, { recursive: true, force: true });
         active.delete(key);
@@ -170,7 +182,8 @@ export default {
       let status;
       try {
         status = await reply("🎬 CPORN — opening video and activating its player…");
-        const directUrl = await extractDirectUrl(url);
+        const failureScreenshot = path.join(workDir, "cporn-last-seen.png");
+        const directUrl = await extractDirectUrl(url, failureScreenshot);
         if (status?.key) await sock.sendMessage(chat, { text: "🔗 Direct video stream found. Downloading…", edit: status.key });
         const result = await downloadVideo(directUrl, url, workDir, "cartoonporn-video");
         const sent = await sock.sendMessage(chat, {
@@ -185,6 +198,7 @@ export default {
         const detail = String(error.message || error).trim().split("\n").slice(-3).join("\n");
         if (status?.key) await sock.sendMessage(chat, { text: "❌ CPORN download failed.\n" + detail.slice(0, 850), edit: status.key });
         else await reply("❌ CPORN download failed.\n" + detail.slice(0, 850));
+        await sendFailureScreenshot(sock, chat, path.join(workDir, "cporn-last-seen.png"));
       } finally {
         await rm(workDir, { recursive: true, force: true });
         active.delete(key);
