@@ -1,4 +1,4 @@
-import argparse,base64,json,re,secrets,subprocess,sys,time,threading
+import argparse,base64,json,re,secrets,subprocess,sys,time,threading,signal
 from http.server import BaseHTTPRequestHandler,HTTPServer
 from urllib.parse import urlparse,parse_qs
 from pathlib import Path
@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 HTML=Path(__file__).with_name("remote_browser.html").read_text()
 class App:
  def __init__(self,port,token):
-  self.port=port;self.token=token;self.lock=threading.RLock();self.pw=sync_playwright().start();self.browser=self.pw.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"]);self.context=self.browser.new_context(viewport={"width":1280,"height":800});self.page=self.context.new_page();self.page.goto("https://example.com",wait_until="domcontentloaded",timeout=45000);self.tunnel=None
+  self.port=port;self.token=token;self.lock=threading.RLock();self.stopped=False;self.pw=sync_playwright().start();self.browser=self.pw.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"]);self.context=self.browser.new_context(viewport={"width":1280,"height":800});self.page=self.context.new_page();self.page.goto("https://example.com",wait_until="domcontentloaded",timeout=45000);self.tunnel=None
  def tree(self):
   return self.page.evaluate("""()=>{let count=0;window.__omniSeq=window.__omniSeq||0;function walk(e,d){if(!e||d>16||count>4000)return null;let id=e.getAttribute('data-omni-id');if(!id){id=String(++window.__omniSeq);e.setAttribute('data-omni-id',id)}count++;let children=[];for(let c of e.children){let n=walk(c,d+1);if(n)children.push(n)}return{id,tag:e.tagName.toLowerCase(),children}}let n=walk(document.body||document.documentElement,0);return{tree:n?[n]:[],count}}""")
  def element(self,i):
@@ -14,8 +14,11 @@ class App:
  def pick(self,x,y):
   return self.page.evaluate("""p=>{let e=document.elementFromPoint(p.x,p.y);if(!e)return null;if(e.nodeType!==1)e=e.parentElement;if(!e)return null;let id=e.getAttribute('data-omni-id');if(!id){window.__omniSeq=(window.__omniSeq||0)+1;id=String(window.__omniSeq);e.setAttribute('data-omni-id',id)}return{id}}""",{"x":x,"y":y})
  def stop(self):
-  if self.tunnel:self.tunnel.terminate()
-  self.browser.close();self.pw.stop()
+  if self.stopped:return
+  self.stopped=True
+  if self.tunnel and self.tunnel.poll() is None:self.tunnel.terminate()
+  try:self.browser.close()
+  finally:self.pw.stop()
 app=None
 class H(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
@@ -64,6 +67,7 @@ def main():
  global app
  a=argparse.ArgumentParser();a.add_argument("--port",type=int,required=True);a.add_argument("--token",required=True);x=a.parse_args();app=App(x.port,x.token)
  s=HTTPServer(("127.0.0.1",x.port),H);s.daemon_threads=True
+ signal.signal(signal.SIGTERM,lambda *_:(app.stop(),sys.exit(0)))
  app.tunnel=subprocess.Popen(["cloudflared","tunnel","--no-autoupdate","--url","http://127.0.0.1:"+str(x.port)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
  end=time.time()+50;url=None
  while time.time()<end:
