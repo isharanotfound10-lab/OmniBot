@@ -16,10 +16,11 @@ function extractUrls(input) {
   return [...new Set(matches)].slice(0, 2);
 }
 
-function runDownloader(url, outputDir, onProgress, referer) {
+function runDownloader(url, outputDir, onProgress, referer, cookies) {
   return new Promise((resolve, reject) => {
     const commandArgs = [scriptPath, url, "-o", outputDir, "--connections", "32"];
     if (referer) commandArgs.push("--referer", referer);
+    if (Array.isArray(cookies) && cookies.length) commandArgs.push("--cookies-json", JSON.stringify(cookies));
     const child = spawn("python3", commandArgs, {
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -85,7 +86,7 @@ export default {
   aliases: [],
   category: "download",
   description: "Download a direct file URL, optionally supplying its source page as Referer",
-  async execute({ args, reply, sock, chat, config, msg }) {
+  async execute({ args, reply, sock, chat, config, msg, downloadCookies }) {
     const [url, referer] = extractUrls(args.join(" ").trim());
     let parsed;
     try { parsed = new URL(url); } catch {
@@ -120,7 +121,7 @@ export default {
           await editStatus(sock, chat, statusKey,
             `📥 Downloading… ${progress.total ? `${progress.percent}%` : "receiving data"}`);
         } catch {}
-      }, referer);
+      }, referer, downloadCookies);
 
       const fileInfo = await stat(result.path);
       if (!fileInfo.size || fileInfo.size !== result.size) {
