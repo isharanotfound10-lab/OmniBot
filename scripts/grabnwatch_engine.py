@@ -28,11 +28,40 @@ def main() -> None:
         page.on("popup", lambda popup: popup.close())
         try:
             page.goto(entry, wait_until="domcontentloaded", timeout=60000)
-            field = page.locator("#video_url")
-            field.wait_for(state="visible")
+            # The service has changed its form markup before; discover the URL
+            # field by stable attributes instead of relying on one generated ID.
+            candidates = page.locator(
+                'input#video_url, input[name="video_url"], input[name="url"], '
+                'input[type="url"], input[type="text"]'
+            )
+            field = None
+            for candidate in candidates.all():
+                try:
+                    if candidate.is_visible() and candidate.is_enabled():
+                        field = candidate
+                        if candidate.get_attribute("id") == "video_url" or candidate.get_attribute("name") == "video_url":
+                            break
+                except Exception:
+                    continue
+            if field is None:
+                details = page.locator("input").evaluate_all("""nodes => nodes.map(node => ({
+                    id: node.id, name: node.name, type: node.type,
+                    visible: !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length)
+                }))""")
+                raise RuntimeError(
+                    "The video URL form was not found on the processing page "
+                    f"(page title: {page.title()!r}, URL: {page.url!r}, inputs: {details!r})."
+                )
             field.fill(args.video_url)
-            # Submit the form through the DOM; no physical mouse interaction.
-            page.locator("#downloadForm").evaluate("(form) => form.requestSubmit()")
+            # Submit the form through its owning form in the DOM.
+            submitted = field.evaluate("""input => {
+                const form = input.form || input.closest('form');
+                if (!form) return false;
+                form.requestSubmit();
+                return true;
+            }""")
+            if not submitted:
+                raise RuntimeError("The video URL field is not inside a submit form.")
             page.locator(".result-links.media-download-controls").wait_for(
                 state="attached", timeout=15000
             )
@@ -52,7 +81,7 @@ def main() -> None:
                 return {
                     label: (link?.querySelector('.media-quality-label')?.innerText || group.getAttribute('aria-label') || '').trim(),
                     size: (link?.querySelector('.media-size-label')?.innerText || '').trim(),
-                    command: commands.find(value => /ffmpeg\s/i.test(value)) || '',
+                    command: commands.find(value => /ffmpeg\\s/i.test(value)) || '',
                     panelPresent: !!panel
                 };
             }).filter(item => item.label)""")
