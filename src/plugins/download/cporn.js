@@ -49,7 +49,7 @@ function menu(data) {
 
 function qualityMenu(qualities) {
   return [
-    "🎬 GRABNWATCH — choose a quality",
+    "🎬 Choose a video quality",
     "",
     ...qualities.map((item, index) => `${index + 1}. ${item.label}${item.size ? " · " + item.size : ""}`),
     "",
@@ -66,12 +66,12 @@ async function search(query, screenshot) {
 async function beginGrab(ctx, videoUrl, title) {
   const { reply, sock, chat, config } = ctx;
   const key = fallbackKey(ctx);
-  if (active.has(key)) return reply("⏳ A CPORN/GrabnWatch task is already running for you.");
+  if (active.has(key)) return reply("⏳ Your video task is already running.");
   active.add(key);
   const workDir = await mkdtemp(path.join(config.tempDir, "grabnwatch-"));
   let status;
   try {
-    status = await reply("🌐 GrabnWatch — submitting the video URL through the page DOM…");
+    status = await reply("🔎 Preparing the selected video…");
     const output = await runProcess("python3", [grabScript, videoUrl]);
     const data = JSON.parse(output);
     const qualities = (data.qualities || []).filter(item => item.label && item.direct_url);
@@ -84,7 +84,7 @@ async function beginGrab(ctx, videoUrl, title) {
     if (status?.key) await removeMessage(sock, chat, status.key);
   } catch (error) {
     await rm(workDir, { recursive: true, force: true });
-    const message = "❌ GrabnWatch failed.\n" + String(error.message || error).slice(0, 800);
+    const message = "❌ Video processing failed.\n" + String(error.message || error).slice(0, 800);
     if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
     else await reply(message);
   } finally {
@@ -92,39 +92,76 @@ async function beginGrab(ctx, videoUrl, title) {
   }
 }
 
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value < 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = value, unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++; }
+  return amount.toFixed(unit === 0 ? 0 : 1) + " " + units[unit];
+}
+
+function expectedBytes(label) {
+  const match = String(label || "").match(/([\\d.]+)\\s*(KB|MB|GB|TB)/i);
+  if (!match) return 0;
+  const power = { KB: 1, MB: 2, GB: 3, TB: 4 }[match[2].toUpperCase()];
+  return Number(match[1]) * (1024 ** power);
+}
+
 async function downloadQuality(ctx, current, index) {
   const { reply, sock, chat, msg } = ctx;
   const quality = current.qualities[index];
   const workDir = current.workDir;
-  const outputPath = path.join(workDir, "grabnwatch-" + quality.label.replace(/[^a-z0-9]+/gi, "-") + ".mp4");
+  const outputPath = path.join(workDir, "video-" + quality.label.replace(/[^a-z0-9]+/gi, "-") + ".mp4");
   const source = new URL(current.videoUrl);
-  const headers = quality.headers || `Referer: ${current.videoUrl}\\r\\nOrigin: ${source.origin}\\r\\n`;
-  const status = await reply("📥 GrabnWatch — downloading " + quality.label + (quality.size ? " (" + quality.size + ")" : "") + " with FFmpeg…");
+  const rawHeaders = quality.headers || `Referer: ${current.videoUrl}\\r\\nOrigin: ${source.origin}\\r\\n`;
+  const headers = rawHeaders.split(/\\r?\\n/).map(line => line.trim()).filter(line => line.includes(":"));
+  const status = await reply("📥 Download starting…");
+  let previousBytes = 0;
+  let previousAt = Date.now();
+  let updating = false;
+  const total = expectedBytes(quality.size);
+  const progress = setInterval(async () => {
+    if (updating || !status?.key) return;
+    updating = true;
+    try {
+      const currentSize = await stat(outputPath).then(info => info.size).catch(() => 0);
+      const now = Date.now();
+      const speed = Math.max(0, currentSize - previousBytes) / Math.max(0.001, (now - previousAt) / 1000);
+      previousBytes = currentSize;
+      previousAt = now;
+      const percent = total ? ` · ${Math.min(100, currentSize / total * 100).toFixed(1)}%` : "";
+      await sock.sendMessage(chat, {
+        text: `📥 Downloading ${quality.label}\\n${formatBytes(currentSize)} downloaded${total ? " / " + formatBytes(total) : ""}${percent}\\nSpeed: ${formatBytes(speed)}/s`,
+        edit: status.key
+      });
+    } catch {} finally { updating = false; }
+  }, 5000);
   try {
-    await runProcess("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-y",
-      "-headers", headers,
-      "-i", quality.direct_url,
-      "-c", "copy",
-      outputPath
-    ], value => {
-      // Keep FFmpeg stderr available for diagnostics; progress is intentionally not spammed.
-      void value;
-    });
+    const ariaArgs = [
+      "--allow-overwrite=true", "--auto-file-renaming=false",
+      "--file-allocation=none", "--continue=false",
+      "--max-connection-per-server=16", "--split=16",
+      "--min-split-size=1M", "--summary-interval=1",
+      "--console-log-level=warn", "--download-result=hide",
+      "--dir=" + workDir, "--out=" + path.basename(outputPath)
+    ];
+    for (const header of headers) ariaArgs.push("--header=" + header);
+    await runProcess("aria2c", [...ariaArgs, quality.direct_url]);
     const info = await stat(outputPath);
-    if (!info.size) throw new Error("FFmpeg produced an empty file.");
+    if (!info.size) throw new Error("The downloader produced an empty file.");
     await sock.sendMessage(chat, {
       document: { url: outputPath },
       mimetype: "video/mp4",
       fileName: path.basename(outputPath),
-      caption: `✅ ${current.title || "GrabnWatch video"} · ${quality.label}`
+      caption: `✅ ${current.title || "Video"} · ${quality.label}`
     }, { quoted: msg });
-    if (status?.key) await sock.sendMessage(chat, { text: "✅ GrabnWatch download sent.", edit: status.key });
+    if (status?.key) await sock.sendMessage(chat, { text: "✅ Download complete and sent.", edit: status.key });
   } catch (error) {
-    const message = "❌ GrabnWatch FFmpeg download failed.\n" + String(error.message || error).slice(0, 800);
+    const message = "❌ Video download failed.\\n" + String(error.message || error).slice(0, 800);
     if (status?.key) await sock.sendMessage(chat, { text: message, edit: status.key });
     else await reply(message);
   } finally {
+    clearInterval(progress);
     pending.delete(sessionKey(ctx, fallbackKey(ctx)));
     await rm(workDir, { recursive: true, force: true });
   }
@@ -145,7 +182,7 @@ export default {
       if (!current || Date.now() - current.createdAt > TTL) {
         if (current?.workDir) await rm(current.workDir, { recursive: true, force: true });
         pending.delete(stateKey);
-        return reply("⌛ CPORN/GrabnWatch selection expired. Search again.");
+        return reply("⌛ Selection expired. Search again.");
       }
       const answer = args.slice(1).join(" ").trim();
       if (!/^\d+$/.test(answer)) return reply("❌ Reply with a number from the menu.");
