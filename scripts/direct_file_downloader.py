@@ -185,7 +185,8 @@ def safe_download_filename(name: str) -> str:
 
 
 def download_with_browser(url: str, output_dir: Path,
-                          referer: str | None = None) -> dict:
+                          referer: str | None = None,
+                          cookies: list[dict] | None = None) -> dict:
     """Retry a failed HTTP download through a real headless Chromium navigation."""
     validate_public_url(url)
     try:
@@ -227,6 +228,8 @@ def download_with_browser(url: str, output_dir: Path,
                 },
                 service_workers="block"
             )
+            if cookies:
+                context.add_cookies(cookies)
             context.route("**/*", guard_public_requests)
             page = context.new_page()
             downloads = []
@@ -349,7 +352,7 @@ def download_with_fallback(url: str, output_dir: Path,
             flush=True
         )
         try:
-            return download_with_browser(url, output_dir, referer)
+            return download_with_browser(url, output_dir, referer, cookies)
         except Exception as browser_error:
             raise RuntimeError(
                 "Normal download failed: "
