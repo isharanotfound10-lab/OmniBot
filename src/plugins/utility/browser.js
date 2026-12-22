@@ -18,7 +18,7 @@ export default {
   child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
   child.stdout.on("data",chunk=>{buffer+=chunk;let lines=buffer.split(/\r?\n/);buffer=lines.pop()||"";for(const line of lines){
    if(line.startsWith("READY:")){try{session.url=JSON.parse(line.slice(6)).url;void sock.sendMessage(chat,{text:"🌐 *Remote browser ready*\n"+session.url+"\n\nBrowse the site, tap *Select element*, then tap the element on the page. In Elements, inspect its attributes and press *Select this URL* to download it and send it here."},{quoted:msg});}catch{}}
-   if(line.startsWith("SELECTED:")){try{const v=JSON.parse(line.slice(9));void directDownload.execute({args:[v.url,v.referer],reply:t=>sock.sendMessage(chat,{text:String(t)},{quoted:msg}),sock,chat,msg,config});}catch(e){void sock.sendMessage(chat,{text:"❌ Selected URL failed: "+e.message});}}
+   if(line.startsWith("SELECTED:")){try{const v=JSON.parse(line.slice(9));void directDownload.execute({args:[v.url,v.referer],downloadCookies:v.cookies,reply:t=>sock.sendMessage(chat,{text:String(t)},{quoted:msg}),sock,chat,msg,config});}catch(e){void sock.sendMessage(chat,{text:"❌ Selected URL failed: "+e.message});}}
   }});
   child.stderr.on("data",c=>{err=(err+c).slice(-5000)});
   child.once("error",e=>{if(active===session)active=null;void sock.sendMessage(chat,{text:"❌ Browser startup failed: "+e.message},{quoted:msg})});
