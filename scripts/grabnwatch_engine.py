@@ -110,11 +110,11 @@ def main() -> None:
 
             for item in qualities:
                 command = item["command"]
-                url_match = re.search(r'-i\\s+["\\'](https?://[^"\\']+)["\\']', command)
-                headers_match = re.search(r"-headers\\s+\\$?'((?:\\\\.|[^'])*)'", command)
+                url_match = re.search(r'-i\s+["\'](https?://[^"\']+)["\']', command)
+                headers_match = re.search(r"-headers\s+\$?'((?:\\.|[^'])*)'", command)
                 item["direct_url"] = url_match.group(1) if url_match else ""
                 raw_headers = headers_match.group(1) if headers_match else ""
-                item["headers"] = raw_headers.replace(r"\\r", "\\r").replace(r"\\n", "\\n")
+                item["headers"] = raw_headers.replace(r"\r", "\r").replace(r"\n", "\n")
                 item.pop("command", None)
                 item.pop("panelPresent", None)
                 media = urlparse(item["direct_url"]) if item["direct_url"] else None
