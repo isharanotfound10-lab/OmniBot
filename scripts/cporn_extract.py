@@ -119,12 +119,12 @@ def main():
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        context = browser.new_context(
+        # Match the same Playwright page configuration used by .testss.
+        page = browser.new_page(
             user_agent=UA,
-            viewport={"width": 1365, "height": 950},
-            ignore_https_errors=True
+            viewport={"width": 1440, "height": 1000},
+            ignore_https_errors=False
         )
-        page = context.new_page()
         page.set_default_timeout(12000)
 
         # Ad popups are closed, and third-party top-level redirects are blocked.
@@ -155,14 +155,8 @@ def main():
                     if attempt > 1:
                         print(f"RETRY:{attempt}/5:Reopening video page", flush=True)
                     try:
-                        # Wait only for the navigation commit. Waiting for DOMContentLoaded
-                        # inside goto can fail if the site immediately starts another
-                        # navigation (for example, an ad redirect blocked by our route guard).
-                        page.goto(args.url, wait_until="commit", timeout=60000)
-                        try:
-                            page.wait_for_load_state("domcontentloaded", timeout=15000)
-                        except Exception:
-                            pass
+                        # Use the same navigation readiness condition as .testss.
+                        page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
                         if page.url.startswith("chrome-error://"):
                             raise RuntimeError("Chromium displayed its internal navigation error page.")
                     except Exception as nav_exc:
@@ -215,7 +209,6 @@ def main():
                     print("FAIL_SCREENSHOT_ERROR:" + str(screenshot_exc), file=sys.stderr, flush=True)
                 raise
         finally:
-            context.close()
             browser.close()
 
 
