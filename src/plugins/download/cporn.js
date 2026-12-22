@@ -70,7 +70,7 @@ async function sendFailureScreenshot(sock, chat, screenshotPath) {
     const screenshot = await readFile(screenshotPath);
     if (screenshot.length) await sock.sendMessage(chat, {
       image: screenshot,
-      caption: "📸 CPORN — last browser view before extraction failed."
+      caption: "📸 CPORN — last browser view from this attempt."
     });
   } catch {}
 }
