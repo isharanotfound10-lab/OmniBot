@@ -338,10 +338,11 @@ def download_with_browser(url: str, output_dir: Path,
 
 def download_with_fallback(url: str, output_dir: Path,
                            connections: int = MAX_CONNECTIONS,
-                           referer: str | None = None) -> dict:
+                           referer: str | None = None,
+                           cookies: list[dict] | None = None) -> dict:
     """Use the fast requests downloader first; retry with Chromium on failure."""
     try:
-        return download(url, output_dir, connections, referer)
+        return download(url, output_dir, connections, referer, cookies)
     except Exception as normal_error:
         print(
             "BROWSER_FALLBACK:Normal download failed; retrying with Chromium.",
@@ -358,7 +359,7 @@ def download_with_fallback(url: str, output_dir: Path,
             ) from browser_error
 
 
-def make_session() -> requests.Session:
+def make_session(cookies: list[dict] | None = None) -> requests.Session:
     session = BrowserRedirectSession()
     session.headers.update({
         "User-Agent": USER_AGENT,
@@ -368,14 +369,21 @@ def make_session() -> requests.Session:
         "Connection": "keep-alive",
         "DNT": "1",
     })
+    for cookie in cookies or []:
+        if not isinstance(cookie, dict) or not cookie.get("name") or cookie.get("value") is None:
+            continue
+        domain = str(cookie.get("domain") or "").lstrip(".")
+        if domain and re.fullmatch(r"[A-Za-z0-9.-]+", domain):
+            session.cookies.set(str(cookie["name"]), str(cookie["value"]), domain=domain,
+                                path=str(cookie.get("path") or "/"), secure=bool(cookie.get("secure")))
     return session
 
 
-def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, referer: str | None = None) -> dict:
+def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, referer: str | None = None, cookies: list[dict] | None = None) -> dict:
     """Fetch normally first, then use parallel ranges only after verifying support."""
     validate_public_url(url)
     output_dir.mkdir(parents=True, exist_ok=True)
-    session = make_session()
+    session = make_session(cookies)
     if referer:
         validate_public_url(referer)
         session.headers["Referer"] = referer
@@ -505,7 +513,7 @@ def download(url: str, output_dir: Path, connections: int = MAX_CONNECTIONS, ref
 
                 def fetch_range(item: tuple[int, int]) -> tuple[int, Path]:
                     begin, finish = item
-                    local = make_session()
+                    local = make_session(cookies)
                     if referer:
                         local.headers["Referer"] = referer
                     try:
@@ -631,11 +639,15 @@ def main() -> int:
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("--connections", type=int, default=MAX_CONNECTIONS)
     parser.add_argument("--referer", help="Optional public source-page URL sent as the HTTP Referer")
+    parser.add_argument("--cookies-json", help="JSON array of cookies scoped to the selected media URL")
     args = parser.parse_args()
     if not 1 <= args.connections <= MAX_CONNECTIONS:
         parser.error("--connections must be between 1 and 128")
     try:
-        result = download_with_fallback(args.url, Path(args.output), args.connections, args.referer)
+        cookies = json.loads(args.cookies_json) if args.cookies_json else None
+        if cookies is not None and not isinstance(cookies, list):
+            raise ValueError("--cookies-json must contain a JSON array.")
+        result = download_with_fallback(args.url, Path(args.output), args.connections, args.referer, cookies)
         print("RESULT:" + json.dumps(result, ensure_ascii=False), flush=True)
         return 0
     except KeyboardInterrupt:
