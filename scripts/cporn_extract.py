@@ -1,6 +1,8 @@
 import argparse
+import ipaddress
 import json
 import re
+import socket
 import sys
 import time
 from pathlib import Path
@@ -11,6 +13,18 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 ALLOWED_PAGE_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 PLAYER_SELECTOR = "#kt_player .fp-player, #kt_player, .fp-player"
 AGE_VERIFY_SELECTOR = "button#agego-cta-verify"
+
+
+def is_public_host(host):
+    try:
+        addresses = {ipaddress.ip_address(host)}
+    except ValueError:
+        try:
+            addresses = {ipaddress.ip_address(item[4][0])
+                         for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+        except OSError:
+            return False
+    return bool(addresses) and all(address.is_global for address in addresses)
 
 
 def is_media_url(value):
@@ -127,18 +141,19 @@ def main():
         )
         page.set_default_timeout(12000)
 
-        # Ad popups are closed, and third-party top-level redirects are blocked.
-        page.on("popup", lambda popup: popup.close())
+        # Use the same public-host request guard as .testss. This permits
+        # normal public third-party resources and redirects while rejecting
+        # requests to private/local network addresses.
+        def guard_request(route):
+            request_url = route.request.url
+            parsed_request = urlparse(request_url)
+            if parsed_request.scheme not in ("http", "https") or not parsed_request.hostname:
+                return route.abort()
+            if not is_public_host(parsed_request.hostname):
+                return route.abort()
+            return route.continue_()
 
-        def guard_navigation(route):
-            request = route.request
-            if request.is_navigation_request() and request.frame == page.main_frame:
-                if urlparse(request.url).hostname not in ALLOWED_PAGE_HOSTS:
-                    route.abort()
-                    return
-            route.continue_()
-
-        page.route("**/*", guard_navigation)
+        page.route("**/*", guard_request)
         captured = []
 
         def remember_request(request):
@@ -157,6 +172,9 @@ def main():
                     try:
                         # Use the same navigation readiness condition as .testss.
                         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+                        # Match .testss: allow the page three seconds to settle
+                        # before inspecting or interacting with its contents.
+                        page.wait_for_timeout(3000)
                         if page.url.startswith("chrome-error://"):
                             raise RuntimeError("Chromium displayed its internal navigation error page.")
                     except Exception as nav_exc:
