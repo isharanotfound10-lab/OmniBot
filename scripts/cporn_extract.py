@@ -196,6 +196,10 @@ def main():
                         click_age_gate(page)
                         direct_url = get_player_url(page, captured)
                         if direct_url:
+                            try:
+                                page.screenshot(path=args.failure_screenshot, full_page=True, animations="disabled", timeout=10000)
+                            except Exception:
+                                pass
                             print("DIRECT_URL:" + direct_url, flush=True)
                             return
                         page.wait_for_timeout(400)
