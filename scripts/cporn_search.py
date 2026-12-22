@@ -12,6 +12,27 @@ ALLOWED_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
 CONTAINER = "#list_videos_videos_list_search_result_items"
 CARD = ".item.thumb"
 
+# Click only the site's explicit age-verification continuation button when it
+# appears. This opens the site's age-check flow; it does not solve or bypass it.
+AGE_VERIFY_CLICKER = r"""() => {
+    const selector = 'button#agego-cta-verify';
+    const clickIfPresent = () => {
+        for (const button of document.querySelectorAll(selector)) {
+            if (!(button instanceof HTMLButtonElement) || button.disabled) continue;
+            if (button.dataset.omnibotAgeVerifyClicked === '1') continue;
+            button.dataset.omnibotAgeVerifyClicked = '1';
+            button.click();
+        }
+    };
+    const start = () => {
+        clickIfPresent();
+        const observer = new MutationObserver(clickIfPresent);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+    };
+    if (document.documentElement) start();
+    else document.addEventListener('DOMContentLoaded', start, { once: true });
+}"""
+
 
 def slugify(value):
     normalized = " ".join(value.lower().split())
@@ -99,6 +120,8 @@ def main():
         context = browser.new_context(user_agent=UA, viewport={"width": 1365, "height": 950}, device_scale_factor=1)
         page = context.new_page()
         page.set_default_timeout(25000)
+        # Click the age-verification continuation button whenever the page injects it.
+        page.add_init_script(AGE_VERIFY_CLICKER)
         try:
             page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
             container = page.locator(CONTAINER)
