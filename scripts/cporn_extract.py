@@ -37,29 +37,31 @@ def click_age_gate(page):
 
 
 def get_player_url(page, captured):
-    try:
-        candidates = page.locator("#kt_player video, .fp-player video").evaluate_all(
-            """videos => videos.flatMap(video => [
-                video.getAttribute('src') || '',
-                video.currentSrc || '',
-                video.querySelector('source[src]')?.getAttribute('src') || ''
-            ])"""
-        )
-        for value in candidates:
-            candidate = urljoin(page.url, value)
-            if is_media_url(candidate):
-                return candidate
-    except Exception:
-        pass
-
-    try:
-        resources = page.evaluate("performance.getEntriesByType('resource').map(x => x.name)")
-        for value in reversed(resources):
-            candidate = urljoin(page.url, value)
-            if is_media_url(candidate):
-                return candidate
-    except Exception:
-        pass
+    # The player may be hosted in a same-page iframe. Inspect every frame and
+    # do not require the <video> element to be visible.
+    for frame in list(page.frames):
+        try:
+            candidates = frame.locator("video").evaluate_all(
+                """videos => videos.flatMap(video => [
+                    video.getAttribute('src') || '',
+                    video.currentSrc || '',
+                    video.querySelector('source[src]')?.getAttribute('src') || ''
+                ])"""
+            )
+            for value in candidates:
+                candidate = urljoin(frame.url, value)
+                if is_media_url(candidate):
+                    return candidate
+        except Exception:
+            pass
+        try:
+            resources = frame.evaluate("performance.getEntriesByType('resource').map(x => x.name)")
+            for value in reversed(resources):
+                candidate = urljoin(frame.url, value)
+                if is_media_url(candidate):
+                    return candidate
+        except Exception:
+            pass
 
     for value in reversed(captured):
         if is_media_url(value):
@@ -67,21 +69,42 @@ def get_player_url(page, captured):
     return ""
 
 
-def activate_player(page):
-    # Click only the player surface; do not click controls, banners, or ad elements.
-    for selector in PLAYER_SELECTOR.split(","):
+def player_diagnostics(page):
+    details = []
+    for frame in list(page.frames):
         try:
-            player = page.locator(selector.strip()).first
-            if player.count() and player.is_visible():
-                box = player.bounding_box()
-                if box and box["width"] > 0 and box["height"] > 0:
-                    page.mouse.click(
-                        box["x"] + box["width"] / 2,
-                        box["y"] + box["height"] / 2
-                    )
-                    return True
+            data = frame.locator("video").evaluate_all(
+                """videos => videos.map(v => ({
+                    src: v.getAttribute('src') || '', currentSrc: v.currentSrc || '',
+                    sources: Array.from(v.querySelectorAll('source')).map(s => s.src)
+                }))"""
+            )
+            for item in data:
+                for key in ("src", "currentSrc"):
+                    value = item.get(key, "")
+                    if value:
+                        parsed = urlparse(urljoin(frame.url, value))
+                        details.append(f"{key}={parsed.hostname}{parsed.path}")
+                for value in item.get("sources", []):
+                    parsed = urlparse(value)
+                    details.append(f"source={parsed.hostname}{parsed.path}")
         except Exception:
             continue
+    return "; ".join(details[:8]) or "No video element found in any frame."
+
+
+def activate_player(page):
+    # Dispatch a click on the player element itself. This avoids coordinate
+    # clicks landing on an overlapping ad layer or unrelated page element.
+    for frame in list(page.frames):
+        for selector in (".fp-player", "#kt_player"):
+            try:
+                player = frame.locator(selector).first
+                if player.count() and player.is_visible():
+                    player.evaluate("(element) => element.click()")
+                    return True
+            except Exception:
+                continue
     return False
 
 
@@ -175,7 +198,7 @@ def main():
                         return
                     page.wait_for_timeout(400)
 
-                last_error = f"Attempt {attempt}/5: player click did not expose a direct MP4 URL."
+                last_error = f"Attempt {attempt}/5: player click did not expose a direct MP4 URL. {player_diagnostics(page)}"
             raise RuntimeError(last_error + " Tried refreshing and clicking the player up to five times.")
         finally:
             context.close()
