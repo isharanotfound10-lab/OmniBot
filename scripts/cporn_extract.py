@@ -1,23 +1,88 @@
 import argparse
+import json
 import re
 import sys
-from urllib.parse import urlparse, urljoin
+import time
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
 from playwright.sync_api import sync_playwright
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 ALLOWED_PAGE_HOSTS = {"www.cartoonporn.com", "cartoonporn.com"}
+PLAYER_SELECTOR = "#kt_player .fp-player, #kt_player, .fp-player"
+AGE_VERIFY_SELECTOR = "button#agego-cta-verify"
 
 
 def is_media_url(value):
     if not value:
         return False
     parsed = urlparse(value)
-    path = parsed.path.lower()
     return (
-        parsed.scheme in ("https", "http")
+        parsed.scheme == "https"
         and parsed.hostname in ALLOWED_PAGE_HOSTS
-        and ("/get_file/" in path or path.endswith((".mp4", ".m3u8", ".webm")))
+        and ("/get_file/" in parsed.path.lower()
+             or parsed.path.lower().endswith((".mp4", ".webm")))
     )
+
+
+def click_age_gate(page):
+    for frame in list(page.frames):
+        try:
+            button = frame.locator(AGE_VERIFY_SELECTOR).first
+            if button.is_visible() and button.is_enabled():
+                button.click(timeout=2500)
+                page.wait_for_timeout(500)
+        except Exception:
+            continue
+
+
+def get_player_url(page, captured):
+    try:
+        candidates = page.locator("#kt_player video, .fp-player video").evaluate_all(
+            """videos => videos.flatMap(video => [
+                video.getAttribute('src') || '',
+                video.currentSrc || '',
+                video.querySelector('source[src]')?.getAttribute('src') || ''
+            ])"""
+        )
+        for value in candidates:
+            candidate = urljoin(page.url, value)
+            if is_media_url(candidate):
+                return candidate
+    except Exception:
+        pass
+
+    try:
+        resources = page.evaluate("performance.getEntriesByType('resource').map(x => x.name)")
+        for value in reversed(resources):
+            candidate = urljoin(page.url, value)
+            if is_media_url(candidate):
+                return candidate
+    except Exception:
+        pass
+
+    for value in reversed(captured):
+        if is_media_url(value):
+            return value
+    return ""
+
+
+def activate_player(page):
+    # Click only the player surface; do not click controls, banners, or ad elements.
+    for selector in PLAYER_SELECTOR.split(","):
+        try:
+            player = page.locator(selector.strip()).first
+            if player.count() and player.is_visible():
+                box = player.bounding_box()
+                if box and box["width"] > 0 and box["height"] > 0:
+                    page.mouse.click(
+                        box["x"] + box["width"] / 2,
+                        box["y"] + box["height"] / 2
+                    )
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def main():
@@ -29,142 +94,78 @@ def main():
         raise ValueError("Only HTTPS CartoonPorn video-page URLs are supported.")
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = browser.new_context(
             user_agent=UA,
             viewport={"width": 1365, "height": 950},
-            ignore_https_errors=True,
+            ignore_https_errors=True
         )
         page = context.new_page()
-        page.set_default_timeout(20000)
-        requested_media = []
+        page.set_default_timeout(12000)
 
-        # Close ad popups immediately and prevent the main tab from being
-        # redirected away from CartoonPorn. Ordinary third-party page assets
-        # are left alone so the player can still load.
+        # Ad popups are closed, and third-party top-level redirects are blocked.
         page.on("popup", lambda popup: popup.close())
 
         def guard_navigation(route):
             request = route.request
             if request.is_navigation_request() and request.frame == page.main_frame:
-                host = urlparse(request.url).hostname
-                if host not in ALLOWED_PAGE_HOSTS:
+                if urlparse(request.url).hostname not in ALLOWED_PAGE_HOSTS:
                     route.abort()
                     return
             route.continue_()
 
         page.route("**/*", guard_navigation)
+        captured = []
 
         def remember_request(request):
-            if is_media_url(request.url) and request.url not in requested_media:
-                requested_media.append(request.url)
+            if is_media_url(request.url) and request.url not in captured:
+                captured.append(request.url)
 
         page.on("request", remember_request)
         page.on("response", lambda response: remember_request(response.request))
 
         try:
-            page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+            last_error = "No direct video URL was exposed."
+            for attempt in range(1, 6):
+                if attempt > 1:
+                    print(f"RETRY:{attempt}/5:Refreshing video page", flush=True)
+                    try:
+                        page.reload(wait_until="domcontentloaded", timeout=60000)
+                    except Exception:
+                        page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+                else:
+                    page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
 
-            # Some pages show a non-age-gate welcome overlay with this exact
-            # entry label. Click only that named button when it is visible.
-            entry_button = page.get_by_role(
-                "button",
-                name=re.compile(r"enter the site", re.I),
-            )
-            try:
-                entry_button.first.wait_for(state="visible", timeout=5000)
-                entry_button.first.click(timeout=5000)
-                page.wait_for_timeout(1000)
-            except Exception:
-                # The entry overlay is optional; continue if it is absent.
-                pass
+                # Handle the exact age-verification control if it is present.
+                click_age_gate(page)
 
-            player = page.locator("#kt_player")
-            player.wait_for(state="attached", timeout=45000)
-
-            # KVS/Flowplayer can create its video element only after a real
-            # user gesture. Try the actual control, player surface and keyboard.
-            play = page.locator("#kt_player .fp-play")
-            try:
-                if play.count():
-                    play.first.click(force=True, timeout=5000)
-            except Exception:
-                pass
-
-            try:
-                box = player.bounding_box()
-                if box:
-                    page.mouse.click(box["x"] + box["width"] / 2,
-                                     box["y"] + box["height"] / 2)
-            except Exception:
-                pass
-
-            try:
-                page.keyboard.press("Space")
-            except Exception:
-                pass
-
-            direct_url = ""
-            for attempt in range(60):
-                # Read sources from the player, including attributes assigned
-                # after the video node is inserted, and from browser resource logs.
+                # Some pages have an optional "enter the site" overlay.
                 try:
-                    source = page.locator("#kt_player").evaluate("""root => {
-                        const video = root.querySelector('video.fp-engine, video');
-                        return video?.getAttribute('src')
-                            || video?.currentSrc
-                            || video?.querySelector('source[src]')?.getAttribute('src')
-                            || '';
-                    }""")
-                    if source:
-                        candidate = urljoin(page.url, source)
-                        if is_media_url(candidate):
-                            direct_url = candidate
-                            break
-
-                    resources = page.evaluate("performance.getEntriesByType('resource').map(x => x.name)")
-                    candidate = next((u for u in reversed(resources) if is_media_url(u)), "")
-                    if candidate:
-                        direct_url = candidate
-                        break
+                    entry = page.get_by_role("button", name=re.compile(r"enter the site", re.I)).first
+                    if entry.is_visible():
+                        entry.click(timeout=2500)
+                        page.wait_for_timeout(500)
                 except Exception:
                     pass
 
-                candidate = next((u for u in reversed(requested_media)), "")
-                if candidate:
-                    direct_url = candidate
-                    break
+                try:
+                    page.locator("#kt_player, .fp-player").first.wait_for(state="attached", timeout=15000)
+                except Exception as exc:
+                    last_error = f"Player container did not appear: {exc}"
 
-                # Some KVS themes ignore the first click while the poster/player
-                # is initializing; repeat a genuine click on the play surface.
-                if attempt in (5, 15, 30):
-                    try:
-                        if play.count():
-                            play.first.click(force=True, timeout=3000)
-                        else:
-                            box = player.bounding_box()
-                            if box:
-                                page.mouse.click(box["x"] + box["width"] / 2,
-                                                 box["y"] + box["height"] / 2)
-                    except Exception:
-                        pass
-                page.wait_for_timeout(1000)
+                activate_player(page)
 
-            if not direct_url:
-                diagnostics = page.locator("#kt_player").evaluate("""root => ({
-                    classes: root.className,
-                    videoCount: root.querySelectorAll('video').length,
-                    playerText: (root.innerText || '').slice(0, 180)
-                })""")
-                raise RuntimeError(
-                    "No video URL appeared after repeated player activation. "
-                    f"Player diagnostics: {diagnostics}; media requests captured: {len(requested_media)}"
-                )
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    click_age_gate(page)
+                    direct_url = get_player_url(page, captured)
+                    if direct_url:
+                        print("DIRECT_URL:" + direct_url, flush=True)
+                        return
+                    page.wait_for_timeout(400)
 
-            media = urlparse(direct_url)
-            if media.scheme not in ("https", "http") or not media.hostname:
-                raise RuntimeError("The player did not expose a valid direct video URL.")
-            print("DIRECT_URL:" + direct_url, flush=True)
+                last_error = f"Attempt {attempt}/5: player click did not expose a direct MP4 URL."
+            raise RuntimeError(last_error + " Tried refreshing and clicking the player up to five times.")
         finally:
             context.close()
             browser.close()
