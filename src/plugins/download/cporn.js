@@ -1,14 +1,18 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { sessionKey, storeSession } from "../../core/reply-session.js";
 
 const searchScript = fileURLToPath(new URL("../../../scripts/cporn_search.py", import.meta.url));
+const extractScript = fileURLToPath(new URL("../../../scripts/cporn_extract.py", import.meta.url));
+const downloadScript = fileURLToPath(new URL("../../../scripts/direct_file_downloader.py", import.meta.url));
 const pending = new Map();
 const active = new Set();
 const TTL = 20 * 60 * 1000;
 const fallbackKey = ctx => ctx.chat + ":" + (ctx.senderJid || ctx.sender || ctx.chat);
+const ALLOWED_HOSTS = ["www.cartoonporn.com", "cartoonporn.com"];
 
 function runProcess(command, args) {
   return new Promise((resolve, reject) => {
@@ -37,7 +41,7 @@ function menu(data) {
     "",
     ...data.results.map((item, index) => (index + 1) + ". " + item.title + (item.duration ? " [" + item.duration + "]" : "")),
     "",
-    "Reply to this message with a result number to get its video link.",
+    "Reply to this message with a result number to download the video.",
     "Selection expires after 20 minutes."
   ].join("\n");
 }
@@ -48,11 +52,38 @@ async function search(query, screenshot) {
   catch { throw new Error("CPORN search returned invalid JSON."); }
 }
 
+async function extractDirectUrl(videoPageUrl) {
+  const output = await runProcess("python3", [extractScript, videoPageUrl]);
+  const match = output.match(/^DIRECT_URL:(https?:\/\/\S+)\s*$/m);
+  if (!match) throw new Error("CPORN player did not return a direct video URL.");
+  const directUrl = match[1];
+  const parsed = new URL(directUrl);
+  if (parsed.protocol !== "https:" || !ALLOWED_HOSTS.includes(parsed.hostname) ||
+      !parsed.pathname.toLowerCase().includes("/get_file/")) {
+    throw new Error("CPORN returned an unexpected video host or URL.");
+  }
+  return directUrl;
+}
+
+async function downloadVideo(directUrl, videoPageUrl, workDir) {
+  const output = await runProcess("python3", [
+    downloadScript, directUrl, "-o", workDir, "--connections", "32", "--referer", videoPageUrl
+  ]);
+  const line = output.split(/\r?\n/).find(value => value.startsWith("RESULT:"));
+  if (!line) throw new Error("Direct video downloader did not return a saved file.");
+  const result = JSON.parse(line.slice(7));
+  const info = await stat(result.path);
+  if (!info.isFile() || info.size <= 0 || info.size !== result.size) {
+    throw new Error("Downloaded video is empty or incomplete.");
+  }
+  return result;
+}
+
 export default {
   name: "cporn",
   aliases: [],
   category: "download",
-  description: "Search CartoonPorn videos and return the selected video link",
+  description: "Search CartoonPorn videos and download the selected video",
   async execute(ctx) {
     const { args, reply, sock, chat, msg, config } = ctx;
     const input = args.join(" ").trim();
@@ -70,25 +101,90 @@ export default {
       if (index < 0 || index >= current.results.length) {
         return reply("❌ Choose a result from 1 to " + current.results.length + ".");
       }
+
       pending.delete(stateKey);
       const selected = current.results[index];
-      await removeMessage(sock, chat, msg?.key);
-      return reply("🎬 CPORN — " + selected.title + "\n" + selected.url);
+      const key = fallbackKey(ctx);
+      if (active.has(key)) return reply("⏳ A CPORN download is already running for you.");
+      active.add(key);
+      const workDir = await mkdtemp(path.join(config?.tempDir || tmpdir(), "cporn-download-"));
+      let status;
+      try {
+        status = await reply("🎬 CPORN — opening selected video and activating its player…");
+        const directUrl = await extractDirectUrl(selected.url);
+        if (status?.key) await sock.sendMessage(chat, {
+          text: "🔗 Direct video stream found. Downloading…",
+          edit: status.key
+        });
+
+        const result = await downloadVideo(directUrl, selected.url, workDir);
+        const info = await stat(result.path);
+        const sent = await sock.sendMessage(chat, {
+          document: { url: result.path },
+          mimetype: result.mimetype || "video/mp4",
+          fileName: result.filename || (selected.title + ".mp4"),
+          caption: "🎬 " + selected.title
+        }, { quoted: msg });
+
+        if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video document upload.");
+        if (status?.key) await sock.sendMessage(chat, {
+          text: "✅ CPORN video downloaded and sent as a document (" +
+            (info.size / (1024 * 1024)).toFixed(1) + " MB).",
+          edit: status.key
+        });
+      } catch (error) {
+        const detail = String(error.message || error).trim().split("\n").slice(-3).join("\n");
+        if (status?.key) await sock.sendMessage(chat, {
+          text: "❌ CPORN download failed.\n" + detail.slice(0, 850),
+          edit: status.key
+        });
+        else await reply("❌ CPORN download failed.\n" + detail.slice(0, 850));
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+        active.delete(key);
+      }
+      return;
     }
 
     const url = extractUrl(input);
     if (url) {
       let parsed;
       try { parsed = new URL(url); } catch { return reply("❌ Please provide a valid CartoonPorn video URL."); }
-      if (parsed.protocol !== "https:" || !["www.cartoonporn.com", "cartoonporn.com"].includes(parsed.hostname) || parsed.pathname === "/") {
+      if (parsed.protocol !== "https:" || !ALLOWED_HOSTS.includes(parsed.hostname) || parsed.pathname === "/") {
         return reply("❌ Only HTTPS CartoonPorn video-page URLs are supported.");
       }
-      return reply("🎬 CPORN video link:\n" + url);
+      const key = fallbackKey(ctx);
+      if (active.has(key)) return reply("⏳ A CPORN download is already running for you.");
+      active.add(key);
+      const workDir = await mkdtemp(path.join(config?.tempDir || tmpdir(), "cporn-download-"));
+      let status;
+      try {
+        status = await reply("🎬 CPORN — opening video and activating its player…");
+        const directUrl = await extractDirectUrl(url);
+        if (status?.key) await sock.sendMessage(chat, { text: "🔗 Direct video stream found. Downloading…", edit: status.key });
+        const result = await downloadVideo(directUrl, url, workDir);
+        const sent = await sock.sendMessage(chat, {
+          document: { url: result.path },
+          mimetype: result.mimetype || "video/mp4",
+          fileName: result.filename || "cartoonporn-video.mp4",
+          caption: "🎬 CPORN video"
+        }, { quoted: msg });
+        if (!sent?.key?.id) throw new Error("WhatsApp did not confirm the video document upload.");
+        if (status?.key) await sock.sendMessage(chat, { text: "✅ CPORN video downloaded and sent as a document.", edit: status.key });
+      } catch (error) {
+        const detail = String(error.message || error).trim().split("\n").slice(-3).join("\n");
+        if (status?.key) await sock.sendMessage(chat, { text: "❌ CPORN download failed.\n" + detail.slice(0, 850), edit: status.key });
+        else await reply("❌ CPORN download failed.\n" + detail.slice(0, 850));
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+        active.delete(key);
+      }
+      return;
     }
 
     if (!input) return reply("ℹ️ Usage: .cporn <search words> or .cporn <CartoonPorn video URL>");
     const key = fallbackKey(ctx);
-    if (active.has(key)) return reply("⏳ A CPORN search is already running for you.");
+    if (active.has(key)) return reply("⏳ A CPORN search or download is already running for you.");
     active.add(key);
     const workDir = await mkdtemp(path.join(config.tempDir, "cporn-search-"));
     let status;
