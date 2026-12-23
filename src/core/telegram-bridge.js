@@ -49,7 +49,7 @@ const ACK_TIMEOUT_MS = 45_000;
 
 // sendMessage() returning a message key only means the message was queued by
 // Baileys. Wait for WhatsApp's server acknowledgement before reporting success.
-async function sendWhatsAppDocumentWithAck(sock, jid, part, options) {
+async function sendWhatsAppDocumentWithAck(sock, jid, part, options, logger) {
   const pendingUpdates = new Map();
   let messageId = null;
   let settled = false;
@@ -208,7 +208,7 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
             caption: parts.length > 1
               ? `📦 ${part.filename} · Part ${index + 1}/${parts.length}`
               : `📁 ${part.filename}`
-          });
+          }, logger);
           logger.info({
             requestedJid: selfJid,
             filename: part.filename,
