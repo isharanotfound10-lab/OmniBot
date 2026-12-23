@@ -121,6 +121,18 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
           continue;
         }
 
+        const command = String(message.text || "").trim().split(/\\s+/, 1)[0].toLowerCase();
+        if (command === "/start" || command === "/help") {
+          await apiRequest(apiBase, token, "sendMessage", {
+            chat_id: message.chat.id,
+            text: "🟢 OmniBot Telegram Bridge\\n\\nTelegram bot is online and responding.\\nSend me a video or document and I will forward it to your WhatsApp bot's self-chat.\\n\\nStatus: Ready to receive files ✅"
+          });
+          offset = nextOffset;
+          await writeFile(offsetFile, JSON.stringify({ offset }), { mode: "0600" });
+          logger.info({ telegramUserId: senderId, command }, "Replied to Telegram bridge health-check command");
+          continue;
+        }
+
         const media = message.document || message.video;
         if (!media?.file_id) {
           offset = nextOffset;
