@@ -45,78 +45,29 @@ async function splitFile(filePath, workDir, filename, size) {
   return parts;
 }
 
-const ACK_TIMEOUT_MS = 45_000;
+// Baileys 7.x deliberately does not send successful delivery ACKs.
+// Use the account's preferred LID address; messages.update is not a delivery receipt.
+function normalizeSelfJid(jid) {
+  return String(jid || '').replace(/:\\d+(?=@)/, '');
+}
 
-// sendMessage() returning a message key only means the message was queued by
-// Baileys. Wait for WhatsApp's server acknowledgement before reporting success.
-async function sendWhatsAppDocumentWithAck(sock, jid, part, options, logger) {
-  const pendingUpdates = new Map();
-  let messageId = null;
-  let settled = false;
-  let resolveAck;
-  let rejectAck;
-  let timeout;
-
-  const ackPromise = new Promise((resolve, reject) => {
-    resolveAck = resolve;
-    rejectAck = reject;
+async function sendWhatsAppDocument(sock, jid, part, options, logger) {
+  const sent = await sock.sendMessage(jid, {
+    document: { url: part.path },
+    mimetype: options.mimeType,
+    fileName: part.filename,
+    caption: options.caption
   });
-
-  const onMessageUpdate = updates => {
-    for (const item of Array.isArray(updates) ? updates : [updates]) {
-      const id = item?.key?.id;
-      const status = Number(item?.update?.status);
-      if (!id || !Number.isFinite(status)) continue;
-      if (!messageId) {
-        pendingUpdates.set(id, status);
-        continue;
-      }
-      if (id !== messageId || settled) continue;
-      if (status === 0) {
-        settled = true;
-        rejectAck(new Error("WhatsApp returned a failed acknowledgement for the uploaded document."));
-      } else if (status >= 2) {
-        settled = true;
-        resolveAck(status);
-      }
-    }
-  };
-
-  sock.ev.on("messages.update", onMessageUpdate);
-  try {
-    const sent = await sock.sendMessage(jid, {
-      document: { url: part.path },
-      mimetype: options.mimeType,
-      fileName: part.filename,
-      caption: options.caption
-    });
-    messageId = sent?.key?.id;
-    if (!messageId) throw new Error("Baileys did not return a WhatsApp message ID.");
-
-    logger.info({
-      requestedJid: jid,
-      returnedJid: sent.key.remoteJid || null,
-      messageId,
-      filename: part.filename
-    }, "WhatsApp accepted document upload request; waiting for server acknowledgement");
-
-    const earlyStatus = pendingUpdates.get(messageId);
-    if (earlyStatus === 0) {
-      throw new Error("WhatsApp returned a failed acknowledgement for the uploaded document.");
-    }
-    if (Number.isFinite(earlyStatus) && earlyStatus >= 2) return earlyStatus;
-
-    timeout = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      rejectAck(new Error(`No WhatsApp server acknowledgement received within ${ACK_TIMEOUT_MS / 1000} seconds (message ${messageId}).`));
-    }, ACK_TIMEOUT_MS);
-    timeout.unref?.();
-    return await ackPromise;
-  } finally {
-    if (timeout) clearTimeout(timeout);
-    sock.ev.off("messages.update", onMessageUpdate);
+  const returnedJid = normalizeSelfJid(sent?.key?.remoteJid);
+  const returnedAltJid = normalizeSelfJid(sent?.key?.remoteJidAlt);
+  const allowedSelfJids = new Set([sock.user?.lid, sock.user?.id].filter(Boolean).map(normalizeSelfJid));
+  if (!sent?.key?.id || !returnedJid) throw new Error('Baileys did not return a complete WhatsApp message key.');
+  if (sent.key.fromMe === false) throw new Error('WhatsApp returned a message not marked as sent by this bot account.');
+  if (!allowedSelfJids.has(returnedJid) && !allowedSelfJids.has(returnedAltJid)) {
+    throw new Error('WhatsApp resolved the self-chat to an unexpected JID: ' + returnedJid + ' (alternate: ' + (returnedAltJid || 'none') + ').');
   }
+  logger.info({ requestedJid: jid, returnedJid, returnedAltJid: returnedAltJid || null, messageId: sent.key.id, filename: part.filename, fromMe: sent.key.fromMe }, 'WhatsApp sendMessage completed for the account self-chat');
+  return sent.key;
 }
 
 async function loadOffset(filePath) {
@@ -194,16 +145,17 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
           sock = sockProvider();
         }
         if (!sock?.user?.id) throw new Error("The first WhatsApp bot account is not connected yet.");
-        const selfJid = String(sock.user.id).replace(/:\\d+(?=@)/, "");
+        const selfJid = normalizeSelfJid(sock.user.lid || sock.user.id);
         logger.info({
           selfJid,
+          addressingMode: sock.user.lid ? "LID" : "phone-number JID fallback",
           linkedDeviceLid: sock.user.lid || null,
           accountId: sock.user.id
         }, "Resolved WhatsApp self-chat destination");
 
         for (let index = 0; index < parts.length; index++) {
           const part = parts[index];
-          const status = await sendWhatsAppDocumentWithAck(sock, selfJid, part, {
+          const sentKey = await sendWhatsAppDocument(sock, selfJid, part, {
             mimeType,
             caption: parts.length > 1
               ? `📦 ${part.filename} · Part ${index + 1}/${parts.length}`
@@ -214,8 +166,8 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
             filename: part.filename,
             part: index + 1,
             total: parts.length,
-            acknowledgementStatus: status
-          }, "WhatsApp server acknowledged Telegram file part");
+            messageId: sentKey.id
+          }, "Telegram file part send request completed for WhatsApp self-chat");
         }
 
         offset = nextOffset;
