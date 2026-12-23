@@ -185,7 +185,7 @@ jobs:
             git clone --depth 1 --recursive https://github.com/tdlib/telegram-bot-api.git "$RUNNER_TEMP/telegram-bot-api-src"
             cmake -S "$RUNNER_TEMP/telegram-bot-api-src" -B "$RUNNER_TEMP/telegram-bot-api-src/build" \
               -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$install_dir"
-            cmake --build "$RUNNER_TEMP/telegram-api-src/build" --target install --parallel 2
+            cmake --build "$RUNNER_TEMP/telegram-bot-api-src/build" --target install --parallel 2
           fi
           # A local Bot API server must take over the bot from Telegram's hosted API.
           logout_response="$(curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/logOut" || true)"
