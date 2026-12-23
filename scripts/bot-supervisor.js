@@ -234,7 +234,7 @@ async function dispatchBranch(ref) {
       "content-type": "application/json",
       "x-github-api-version": "2022-11-28"
     },
-    body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+    body: JSON.stringify({ ref, inputs: { accounts: selected.join(","), telegram_bot: process.env.TELEGRAM_BRIDGE_ENABLED === "true" } })
   });
   if (response.status !== 204) {
     const detail = (await response.text()).slice(0, 500);
@@ -285,7 +285,7 @@ async function handleCommand(body) {
         "content-type": "application/json",
         "x-github-api-version": "2022-11-28"
       },
-      body: JSON.stringify({ ref, inputs: { accounts: selected.join(",") } })
+      body: JSON.stringify({ ref, inputs: { accounts: selected.join(","), telegram_bot: process.env.TELEGRAM_BRIDGE_ENABLED === "true" } })
     });
     if (response.status !== 204) {
       const detail = (await response.text()).slice(0, 500);

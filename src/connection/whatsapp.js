@@ -4,6 +4,7 @@ import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { logger } from "../utils/logger.js";
+import { startTelegramBridge } from "../core/telegram-bridge.js";
 
 // Baileys 7 is ESM-only. Keep the named/default resolution explicit so a
 // package export change fails immediately instead of starting a broken bot.
@@ -28,6 +29,7 @@ let activeSocket = null;
 let activeSaveCreds = null;
 let shutdownRequested = false;
 let shutdownHandlersRegistered = false;
+let telegramBridgeStarted = false;
 
 function registerShutdownHandlers() {
   if (shutdownHandlersRegistered) return;
@@ -119,6 +121,12 @@ export async function startWhatsApp({ config, createMessageHandler }) {
   });
   activeSocket = sock;
   activeSaveCreds = saveCreds;
+  if (config.telegramBridgeEnabled && Number(process.env.OMNIBOT_ACCOUNT_INDEX || 0) === 1 && !telegramBridgeStarted) {
+    telegramBridgeStarted = true;
+    void startTelegramBridge({ sockProvider: () => activeSocket, config, logger }).catch(error => {
+      logger.error({ err: error }, "Telegram bridge could not start");
+    });
+  }
   registerShutdownHandlers();
 
   sock.ev.on("creds.update", saveCreds);

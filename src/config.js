@@ -22,7 +22,8 @@ export const config = Object.freeze({
   dataDir: path.resolve(process.env.DATA_DIR || "data"),
   tempDir: path.resolve(process.env.TEMP_DIR || "temp"),
   logLevel: process.env.LOG_LEVEL || "info",
-  commandCooldownMs: number(process.env.COMMAND_COOLDOWN_MS, 1500)
+  commandCooldownMs: number(process.env.COMMAND_COOLDOWN_MS, 1500),
+  telegramBridgeEnabled: process.env.TELEGRAM_BRIDGE_ENABLED === "true"
 });
 
 if (!["qr", "pairing", "both"].includes(config.authMethod)) {
