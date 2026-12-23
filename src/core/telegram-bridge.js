@@ -177,7 +177,7 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
         }
         await apiRequest(apiBase, token, "sendMessage", {
           chat_id: message.chat.id,
-          text: `✅ Sent ${parts.length > 1 ? `${parts.length} parts` : "your file"} to your WhatsApp bot's self-chat.`
+          text: `📤 WhatsApp accepted the ${parts.length > 1 ? `${parts.length} file parts` : "file send request"} for your bot's self-chat. Baileys 7.x does not provide a delivery receipt.`
         }).catch(error => logger.warn({ err: error }, "Could not send Telegram delivery confirmation"));
       }
     } catch (error) {
