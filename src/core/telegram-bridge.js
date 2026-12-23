@@ -93,6 +93,7 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
   const offsetFile = path.join(config.dataDir, "telegram-update-offset.json");
   let offset = await loadOffset(offsetFile);
   let connected = false;
+  let processingChatId = null;
   while (true) {
     try {
       if (!connected) {
@@ -126,6 +127,13 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
           await writeFile(offsetFile, JSON.stringify({ offset }), { mode: 0o600 });
           continue;
         }
+
+        processingChatId = message.chat.id;
+        await apiRequest(apiBase, token, "sendMessage", {
+          chat_id: processingChatId,
+          text: "📥 Video received. Uploading it to your WhatsApp bot's self-chat..."
+        });
+        logger.info({ telegramMessageId: message.message_id, filename: message.document?.file_name || null }, "Accepted Telegram media; starting WhatsApp transfer");
 
         const file = await apiRequest(apiBase, token, "getFile", { file_id: media.file_id });
         if (!file.file_path || !path.isAbsolute(file.file_path)) {
@@ -176,12 +184,21 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
           await Promise.all(parts.map(part => rm(part.path, { force: true })));
         }
         await apiRequest(apiBase, token, "sendMessage", {
-          chat_id: message.chat.id,
+          chat_id: processingChatId,
           text: `📤 WhatsApp accepted the ${parts.length > 1 ? `${parts.length} file parts` : "file send request"} for your bot's self-chat. Baileys 7.x does not provide a delivery receipt.`
-        }).catch(error => logger.warn({ err: error }, "Could not send Telegram delivery confirmation"));
+        });
+        logger.info({ telegramMessageId: message.message_id, filename, parts: parts.length }, "Sent Telegram transfer completion message");
+        processingChatId = null;
       }
     } catch (error) {
       logger.error({ err: error }, "Telegram bridge polling or delivery failed; retrying");
+      if (processingChatId !== null) {
+        await apiRequest(apiBase, token, "sendMessage", {
+          chat_id: processingChatId,
+          text: `❌ Transfer failed: ${String(error?.message || error).slice(0, 900)}`
+        }).catch(replyError => logger.error({ err: replyError }, "Could not send Telegram transfer failure message"));
+        processingChatId = null;
+      }
       await sleep(5000);
     }
   }
