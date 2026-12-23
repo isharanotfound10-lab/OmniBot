@@ -22,7 +22,7 @@ async function apiRequest(base, token, method, payload = {}) {
 }
 
 function safeFilename(value, fallback) {
-  const cleaned = path.basename(String(value || fallback)).replace(/[\\/\\0\\r\\n]/g, "_").trim();
+  const cleaned = path.basename(String(value || fallback)).replace(/[\\\/\u0000\r\n]/g, "_").trim();
   return cleaned && cleaned !== "." ? cleaned.slice(0, 180) : fallback;
 }
 
