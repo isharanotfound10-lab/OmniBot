@@ -67,11 +67,14 @@ export async function startTelegramBridge({ sockProvider, config, logger }) {
   await mkdir(workDir, { recursive: true });
   const offsetFile = path.join(config.dataDir, "telegram-update-offset.json");
   let offset = await loadOffset(offsetFile);
-  const bot = await apiRequest(apiBase, token, "getMe");
-  logger.info({ username: bot.username }, "Telegram file bridge connected");
-
+  let connected = false;
   while (true) {
     try {
+      if (!connected) {
+        const bot = await apiRequest(apiBase, token, "getMe");
+        logger.info({ username: bot.username }, "Telegram file bridge connected");
+        connected = true;
+      }
       const updates = await apiRequest(apiBase, token, "getUpdates", {
         offset, timeout: 50, allowed_updates: ["message"]
       });
