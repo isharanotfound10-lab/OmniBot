@@ -48,7 +48,7 @@ async function splitFile(filePath, workDir, filename, size) {
 // Baileys 7.x deliberately does not send successful delivery ACKs.
 // Use the account's preferred LID address; messages.update is not a delivery receipt.
 function normalizeSelfJid(jid) {
-  return String(jid || '').replace(/:\\d+(?=@)/, '');
+  return String(jid || '').replace(/:\d+(?=@)/, '');
 }
 
 async function sendWhatsAppDocument(sock, jid, part, options, logger) {
