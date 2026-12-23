@@ -197,7 +197,7 @@ jobs:
           "$install_dir/bin/telegram-bot-api" \
             --api-id="$TELEGRAM_API_ID" \
             --api-hash="$TELEGRAM_API_HASH" \
-            --local --http-port=8081 \
+            --local --http-ip-address=127.0.0.1 --http-port=8081 \
             --dir="$RUNNER_TEMP/telegram-bot-api-data" \
             > "$RUNNER_TEMP/telegram-bot-api.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/telegram-bot-api.pid"
