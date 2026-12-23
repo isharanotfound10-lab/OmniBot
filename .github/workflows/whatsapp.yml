@@ -169,9 +169,10 @@ jobs:
           path: ${{ runner.temp }}/telegram-api-install
           key: telegram-bot-api-ubuntu-latest-v1
 
-      - name: Build and start Telegram Local Bot API Server
+      - name: Download or build Telegram Local Bot API Server
         if: inputs.telegram_bot
         env:
+          GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -179,7 +180,17 @@ jobs:
         run: |
           set -euo pipefail
           install_dir="$RUNNER_TEMP/telegram-api-install"
-          if [[ ! -x "$install_dir/bin/telegram-bot-api" ]]; then
+          bundle_dir="$RUNNER_TEMP/telegram-api-bundle"
+          mkdir -p "$install_dir" "$bundle_dir"
+
+          if gh release download telegram-bot-api-linux-x64-v1 --repo "$GITHUB_REPOSITORY" \
+            --pattern "telegram-bot-api-linux-x64.tar.gz" --dir "$bundle_dir"; then
+            tar -xzf "$bundle_dir/telegram-bot-api-linux-x64.tar.gz" -C "$install_dir"
+            echo "Restored the precompiled Telegram Local Bot API Server bundle."
+          elif [[ -x "$install_dir/bin/telegram-bot-api" ]]; then
+            echo "Using the Telegram Local Bot API Server from the Actions cache."
+          else
+            echo "::warning::Precompiled Telegram bundle unavailable; building it as a fallback."
             sudo apt-get update
             sudo apt-get install -y build-essential cmake gperf libssl-dev zlib1g-dev
             git clone --depth 1 --recursive https://github.com/tdlib/telegram-bot-api.git "$RUNNER_TEMP/telegram-bot-api-src"
@@ -187,6 +198,8 @@ jobs:
               -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$install_dir"
             cmake --build "$RUNNER_TEMP/telegram-bot-api-src/build" --target install --parallel 2
           fi
+
+          test -x "$install_dir/bin/telegram-bot-api"
           # A local Bot API server must take over the bot from Telegram's hosted API.
           logout_response="$(curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/logOut" || true)"
           if ! printf '%s' "$logout_response" | jq -e '.ok == true or ((.description // "") | test("logged out"; "i"))' >/dev/null; then
