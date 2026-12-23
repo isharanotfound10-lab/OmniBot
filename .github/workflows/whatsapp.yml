@@ -8,6 +8,11 @@ on:
         required: true
         default: "all"
         type: string
+      telegram_bot:
+        description: "Start the Telegram-to-WhatsApp file bridge (requires Telegram secrets)."
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -62,6 +67,11 @@ jobs:
         id: config
         env:
           ACCOUNT_SELECTION: ${{ inputs.accounts }}
+          TELEGRAM_BRIDGE_ENABLED: ${{ inputs.telegram_bot }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -117,6 +127,16 @@ jobs:
             echo "PREFIX=$PREFIX"
             echo "OMNIBOT_START_ACCOUNTS=$selected"
           } >> "$GITHUB_ENV"
+          if [[ "$TELEGRAM_BRIDGE_ENABLED" == "true" ]]; then
+            if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_API_ID" || -z "$TELEGRAM_API_HASH" || ! "$TELEGRAM_ALLOWED_USER_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::Telegram Bot is enabled, but TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH, or numeric TELEGRAM_ALLOWED_USER_ID is missing."
+              exit 1
+            fi
+            if [[ ",$selected," != *,1,* ]]; then
+              echo "::error::Telegram Bot sends to the first configured WhatsApp bot, so account 1 must be selected."
+              exit 1
+            fi
+          fi
           echo "Configured ${#normalized[@]} account(s); initially starting: $selected"
 
       - name: Check session encryption key
@@ -141,6 +161,60 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           python -m pip install -r requirements-download.txt
+
+      - name: Cache Telegram Local Bot API Server
+        if: inputs.telegram_bot
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/telegram-api-install
+          key: telegram-bot-api-ubuntu-latest-v1
+
+      - name: Build and start Telegram Local Bot API Server
+        if: inputs.telegram_bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/telegram-api-install"
+          if [[ ! -x "$install_dir/bin/telegram-bot-api" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential cmake gperf libssl-dev zlib1g-dev
+            git clone --depth 1 --recursive https://github.com/tdlib/telegram-bot-api.git "$RUNNER_TEMP/telegram-bot-api-src"
+            cmake -S "$RUNNER_TEMP/telegram-bot-api-src" -B "$RUNNER_TEMP/telegram-bot-api-src/build" \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$install_dir"
+            cmake --build "$RUNNER_TEMP/telegram-api-src/build" --target install --parallel 2
+          fi
+          # A local Bot API server must take over the bot from Telegram's hosted API.
+          logout_response="$(curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/logOut" || true)"
+          if ! printf '%s' "$logout_response" | jq -e '.ok == true or ((.description // "") | test("logged out"; "i"))' >/dev/null; then
+            echo "::error::Telegram could not prepare this bot token for local Bot API mode."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/telegram-bot-api-data"
+          "$install_dir/bin/telegram-bot-api" \
+            --api-id="$TELEGRAM_API_ID" \
+            --api-hash="$TELEGRAM_API_HASH" \
+            --local --http-port=8081 \
+            --dir="$RUNNER_TEMP/telegram-bot-api-data" \
+            > "$RUNNER_TEMP/telegram-bot-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/telegram-bot-api.pid"
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | jq -e '.ok == true' >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            cat "$RUNNER_TEMP/telegram-bot-api.log"
+            echo "::error::Telegram Local Bot API Server did not become ready."
+            exit 1
+          fi
+          echo "Telegram Local Bot API Server is ready in local mode."
 
       - name: Restore encrypted WhatsApp sessions
         env:
@@ -258,6 +332,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          TELEGRAM_BRIDGE_ENABLED: ${{ inputs.telegram_bot }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+          TELEGRAM_API_BASE: http://127.0.0.1:8081
         shell: bash
         run: |
           set +e
