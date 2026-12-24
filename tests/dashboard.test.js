@@ -28,7 +28,10 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
       DASHBOARD_USERNAME: "dashboard-test",
       DASHBOARD_PASSWORD: "abc",
       DASHBOARD_SESSION_SECRET: "test-session-secret",
-      OMNIBOT_LOG_FILE: logFile
+      OMNIBOT_LOG_FILE: logFile,
+      OMNIBOT_DATA_ROOT: path.join(tempDir, "data"),
+      BOT_NUMBERS: "94781276319",
+      PREFIX: "."
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -82,6 +85,30 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
   const logData = await logs.json();
   assert.equal(logData.lines.length, 2);
   assert.match(logData.lines[0], /Bot 1 connected/);
+
+  const initialSettings = await fetch(baseUrl + "/api/settings", { headers: { cookie } });
+  assert.equal(initialSettings.status, 200);
+  assert.equal((await initialSettings.json()).accounts[0].prefix, ".");
+
+  const savedSettings = await fetch(baseUrl + "/api/settings", {
+    method: "POST", headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ prefix: "!", mode: "private" })
+  });
+  assert.equal(savedSettings.status, 200);
+  assert.equal((await savedSettings.json()).accounts, 1);
+  const persisted = JSON.parse(await readFile(path.join(tempDir, "data", "94781276319", "settings.json"), "utf8"));
+  assert.equal(persisted.prefix, "!");
+  assert.equal(persisted.mode, "private");
+
+  await writeFile(logFile, '[supervisor] DASHBOARD_EVENT:' + JSON.stringify({
+    id: "test-download", type: "download-progress", label: "example.com",
+    account: "1", percent: 42, detail: "42 MB received", at: new Date().toISOString()
+  }) + "\\n', { flag: "a" });
+  const downloads = await fetch(baseUrl + "/api/downloads", { headers: { cookie } });
+  assert.equal(downloads.status, 200);
+  const jobs = await downloads.json();
+  assert.equal(jobs.jobs[0].id, "test-download");
+  assert.equal(jobs.jobs[0].percent, 42);
 
   const logout = await fetch(baseUrl + "/api/logout", { method: "POST", headers: { cookie } });
   assert.equal(logout.status, 200);
