@@ -103,7 +103,7 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
   await writeFile(logFile, '[supervisor] DASHBOARD_EVENT:' + JSON.stringify({
     id: "test-download", type: "download-progress", label: "example.com",
     account: "1", percent: 42, detail: "42 MB received", at: new Date().toISOString()
-  }) + "\n', { flag: "a" });
+  }) + '\n', { flag: "a" });
   const downloads = await fetch(baseUrl + "/api/downloads", { headers: { cookie } });
   assert.equal(downloads.status, 200);
   const jobs = await downloads.json();
