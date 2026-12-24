@@ -167,7 +167,7 @@ export async function startWhatsApp({ config, createMessageHandler }) {
           const ownJid = baileys.jidNormalizedUser?.(sock.user?.id) || sock.user?.id;
           if (!ownJid) throw new Error("WhatsApp did not expose the connected account JID.");
           await sock.sendMessage(ownJid, {
-            text: `🌐 *OmniBot Remote Dashboard is ready*\\n\\nOpen your private control panel:\\n${dashboardUrl}\\n\\nSign in with the dashboard username and password configured in GitHub Actions secrets.`
+            text: `🌐 *OmniBot Remote Dashboard is ready*\n\nOpen your private control panel:\n${dashboardUrl}\n\nSign in with the dashboard username and password configured in GitHub Actions secrets.`
           });
           dashboardLinkSent = true;
           logger.info("Remote dashboard link sent to this bot's Message Yourself chat.");
