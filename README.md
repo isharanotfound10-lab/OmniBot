@@ -48,9 +48,9 @@ The optional mobile-first remote dashboard runs beside the WhatsApp supervisor o
 Before enabling it, add these repository Actions secrets under **Settings → Secrets and variables → Actions**:
 
 - `DASHBOARD_USERNAME`: a dedicated dashboard login name.
-- `DASHBOARD_PASSWORD`: a unique password of at least 16 characters. Do not reuse your GitHub or WhatsApp password.
+- `DASHBOARD_PASSWORD`: any non-empty password you choose. Use a strong, unique password; do not reuse your GitHub or WhatsApp password.
 
-If either secret is missing or the password is too short, the workflow leaves the dashboard disabled and continues starting OmniBot normally. The tunnel URL is written to the Actions run summary. The password is never printed by the workflow.
+If either secret is missing or empty, the workflow leaves the dashboard disabled and continues starting OmniBot normally. The tunnel URL is written to the Actions run summary. The password is never printed by the workflow.
 
 The dashboard foundation currently provides authenticated runner overview and captured supervisor logs. Download job controls, writable settings, bot-account status and historical statistics require their respective runtime instrumentation stages; those pages explicitly report when data is not yet available and never show fabricated sample values. The dashboard does not expose a shell, session files, GitHub tokens, or WhatsApp credentials.
 
