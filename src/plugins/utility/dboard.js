@@ -38,8 +38,9 @@ export default {
       return reply("❌ The dashboard URL configured for this run is invalid.");
     }
 
-    const ownJid = jidNormalizedUser(sock.user?.id || "");
-    if (!ownJid) return reply("❌ I couldn't identify this bot's own WhatsApp chat.");
+    const connectedJid = sock.user?.id;
+    if (!connectedJid) return reply("❌ I couldn't identify this bot's own WhatsApp chat.");
+    const ownJid = jidNormalizedUser(connectedJid);
 
     let lastError;
     for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
