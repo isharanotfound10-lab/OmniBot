@@ -19,7 +19,7 @@ function extractUrls(input) {
 
 
 async function dashboardEvent(type, id, label, extra = {}) {
-  const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\\/command$/, "/event");
+  const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\/command$/, "/event");
   const token = process.env.OMNIBOT_CONTROL_TOKEN;
   if (!endpoint || !token) return;
   try {
@@ -123,7 +123,7 @@ export default {
         : "🔗 Checking direct download link…");
       statusKey = status?.key;
       jobId = randomUUID();
-      const label = parsed.hostname.replace(/^www\\./, "");
+      const label = parsed.hostname.replace(/^www\./, "");
       void dashboardEvent("download-start", jobId, label, { detail: "Starting download" });
       const result = await runDownloader(url, workDir, async progress => {
         if (progress.stage === "browser") {
