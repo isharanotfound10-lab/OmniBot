@@ -54,7 +54,7 @@ If either secret is missing or the password is too short, the workflow leaves th
 
 The dashboard foundation currently provides authenticated runner overview and captured supervisor logs. Download job controls, writable settings, bot-account status and historical statistics require their respective runtime instrumentation stages; those pages explicitly report when data is not yet available and never show fabricated sample values. The dashboard does not expose a shell, session files, GitHub tokens, or WhatsApp credentials.
 
-The dashboard listens only on the runner's loopback interface. Authentication uses an HttpOnly, Secure, SameSite=Strict session cookie; API routes require an authenticated session. Keep repository Actions logs and secrets access restricted to trusted collaborators.
+The dashboard listens only on the runner's loopback interface. Authentication uses an HttpOnly, Secure, SameSite=Strict session cookie; API routes require an authenticated session. Because this repository is public, treat the tunnel URL and Actions logs as public information. The login password is not printed in logs; the dashboard remains protected by the separate password secret. Never share that password or grant untrusted users access to repository Actions secrets.
 
 ## Local setup
 
