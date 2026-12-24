@@ -134,12 +134,12 @@ export default {
           } catch {}
           return;
         }
+        const now = Date.now();
+        if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         void dashboardEvent("download-progress", jobId, label, {
           percent: progress.percent,
           detail: progress.total ? `${(progress.downloaded / 1024 / 1024).toFixed(1)} MB received` : "Receiving data"
         });
-        const now = Date.now();
-        if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         lastPercent = progress.percent;
         lastEditAt = now;
         try {
