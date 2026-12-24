@@ -373,6 +373,7 @@ jobs:
             echo "::error::Cloudflare Tunnel did not provide a public URL."
             exit 1
           fi
+          echo "OMNIBOT_DASHBOARD_URL=$dashboard_url" >> "$GITHUB_ENV"
           {
             echo "## OmniBot Remote Dashboard"
             echo ""
