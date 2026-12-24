@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,21 @@ function extractUrls(input) {
   const matches = [...input.matchAll(/https?:\/\/[^\s<>\]]+/gi)]
     .map(match => match[0].replace(/[),.]+$/, ""));
   return [...new Set(matches)].slice(0, 2);
+}
+
+
+async function dashboardEvent(type, id, label, extra = {}) {
+  const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\\/command$/, "/event");
+  const token = process.env.OMNIBOT_CONTROL_TOKEN;
+  if (!endpoint || !token) return;
+  try {
+    await fetch(endpoint, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ type, id, label, account: process.env.OMNIBOT_ACCOUNT_INDEX || "", ...extra }),
+      signal: AbortSignal.timeout(1500)
+    });
+  } catch {}
 }
 
 function runDownloader(url, outputDir, onProgress, referer, cookies) {
@@ -98,6 +114,7 @@ export default {
 
     const workDir = await mkdtemp(path.join(config?.tempDir || tmpdir(), "direct-download-"));
     let statusKey;
+    let jobId;
     let lastPercent = -1;
     let lastEditAt = 0;
     try {
@@ -105,14 +122,22 @@ export default {
         ? "🔗 Checking download link with its source page…"
         : "🔗 Checking direct download link…");
       statusKey = status?.key;
+      jobId = randomUUID();
+      const label = parsed.hostname.replace(/^www\\./, "");
+      void dashboardEvent("download-start", jobId, label, { detail: "Starting download" });
       const result = await runDownloader(url, workDir, async progress => {
         if (progress.stage === "browser") {
+          void dashboardEvent("download-stage", jobId, label, { detail: "Retrying with browser" });
           try {
             await editStatus(sock, chat, statusKey,
               "🌐 Normal download failed. Retrying with Chromium browser…");
           } catch {}
           return;
         }
+        void dashboardEvent("download-progress", jobId, label, {
+          percent: progress.percent,
+          detail: progress.total ? `${(progress.downloaded / 1024 / 1024).toFixed(1)} MB received` : "Receiving data"
+        });
         const now = Date.now();
         if (progress.percent < lastPercent + 5 && now - lastEditAt < 5000) return;
         lastPercent = progress.percent;
@@ -159,9 +184,11 @@ export default {
         }
       }
 
+      void dashboardEvent("download-complete", jobId, label, { percent: 100, detail: result.filename });
       await editStatus(sock, chat, statusKey,
         `✅ ${parts.length > 1 ? `All ${parts.length} file parts` : "File"} sent successfully!`);
     } catch (error) {
+      if (jobId) void dashboardEvent("download-failed", jobId, parsed.hostname, { detail: String(error.message || "Download failed").slice(0, 220) });
       const detail = String(error.message || "Unknown error").trim().split("\n").slice(-3).join("\n");
       try {
         await editStatus(sock, chat, statusKey, "❌ Direct download failed.\n" + detail.slice(0, 800));
