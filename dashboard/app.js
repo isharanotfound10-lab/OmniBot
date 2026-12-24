@@ -60,11 +60,13 @@ function startPolling() {
   tick(); pollTimer = setInterval(tick, 3000);
 }
 $("#login-form").addEventListener("submit", async event => {
-  event.preventDefault(); $("#login-error").textContent = "";
+  event.preventDefault();
+  const loginForm = event.currentTarget;
+  $("#login-error").textContent = "";
   const form = new FormData(event.currentTarget);
   try {
     await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({username:form.get("username"),password:form.get("password")})});
-    event.currentTarget.reset(); showApp();
+    loginForm.reset(); showApp();
   } catch(error) { $("#login-error").textContent=error.message; }
 });
 $("#logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST"});}finally{showLogin();}});
