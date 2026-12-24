@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import os from "node:os";
@@ -16,6 +15,8 @@ const logFile = process.env.OMNIBOT_LOG_FILE || path.join(os.tmpdir(), "omnibot.
 const startedAt = Date.now();
 const sessions = new Map();
 const maxBodyBytes = 4096;
+let failedLogins = 0;
+let loginBlockedUntil = 0;
 
 if (!username || username.length > 128 || password.length < 16) {
   throw new Error("Remote dashboard requires DASHBOARD_USERNAME and a DASHBOARD_PASSWORD of at least 16 characters.");
@@ -112,10 +113,15 @@ const server = createServer(async (request, response) => {
     if (request.method === "GET" && url.pathname === "/health") return send(response, 200, "ok", { "content-type": "text/plain" });
     if (request.method === "POST" && url.pathname === "/api/login") {
       requireSameOrigin(request);
+      if (Date.now() < loginBlockedUntil) return send(response, 429, JSON.stringify({ error: "Too many login attempts. Try again in 15 minutes." }), { "content-type": "application/json", "retry-after": String(Math.ceil((loginBlockedUntil - Date.now()) / 1000)) });
       const body = await readBody(request);
       if (!safeEqual(body.username || "", username) || !safeEqual(body.password || "", password)) {
-        return send(response, 401, JSON.stringify({ error: "Invalid username or password." }), { "content-type": "application/json" });
+        failedLogins += 1;
+        if (failedLogins >= 5) loginBlockedUntil = Date.now() + 15 * 60 * 1000;
+        return send(response, failedLogins >= 5 ? 429 : 401, JSON.stringify({ error: failedLogins >= 5 ? "Too many login attempts. Try again in 15 minutes." : "Invalid username or password." }), { "content-type": "application/json", ...(failedLogins >= 5 ? { "retry-after": "900" } : {}) });
       }
+      failedLogins = 0;
+      loginBlockedUntil = 0;
       const token = randomBytes(32).toString("base64url");
       sessions.set(token, { expiresAt: Date.now() + 8 * 60 * 60 * 1000 });
       return send(response, 200, JSON.stringify({ ok: true }), {
