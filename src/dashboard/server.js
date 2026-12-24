@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, mkdir, writeFile, rename } from "node:fs/promises";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +12,9 @@ const username = process.env.DASHBOARD_USERNAME || "";
 const password = process.env.DASHBOARD_PASSWORD || "";
 const sessionSecret = process.env.DASHBOARD_SESSION_SECRET || randomBytes(32).toString("hex");
 const logFile = process.env.OMNIBOT_LOG_FILE || path.join(os.tmpdir(), "omnibot.log");
+const dataRoot = path.resolve(process.env.OMNIBOT_DATA_ROOT || path.join(root, "data"));
+const accountNumbers = (process.env.BOT_NUMBERS || "").split(",").map(value => value.replace(/\\D/g, "")).filter(value => /^\\d{8,15}$/.test(value));
+const settingsFile = account => path.join(dataRoot, account, "settings.json");
 const startedAt = Date.now();
 const sessions = new Map();
 const maxBodyBytes = 4096;
@@ -107,6 +110,67 @@ async function logs(url) {
   return { lines: filtered.slice(-limit), totalLines: lines.length, truncated: content.length >= 1024 * 1024 };
 }
 
+async function readAccountSettings() {
+  const accounts = [];
+  for (let index = 0; index < accountNumbers.length; index++) {
+    const number = accountNumbers[index];
+    let saved = {};
+    try { saved = JSON.parse(await readFile(settingsFile(number), "utf8")); } catch {}
+    accounts.push({ index: index + 1, prefix: saved.prefix || process.env.PREFIX || ".", mode: saved.mode === "private" ? "private" : "public" });
+  }
+  return { accounts };
+}
+async function saveAccountSettings(body) {
+  const prefix = String(body.prefix ?? "").trim();
+  const mode = String(body.mode ?? "");
+  if (!/^[^\\s]{1,3}$/.test(prefix)) throw new Error("Prefix must be 1–3 characters with no spaces.");
+  if (!["public", "private"].includes(mode)) throw new Error("Choose Public or Private mode.");
+  if (!accountNumbers.length) throw new Error("No bot accounts were provided to the dashboard.");
+  for (const number of accountNumbers) {
+    const file = settingsFile(number);
+    let saved = {};
+    try { saved = JSON.parse(await readFile(file, "utf8")); } catch {}
+    const next = { ...saved, prefix, mode };
+    await mkdir(path.dirname(file), { recursive: true });
+    const temporary = file + ".tmp";
+    await writeFile(temporary, JSON.stringify(next, null, 2) + "\\n", { mode: 0o600 });
+    await rename(temporary, file);
+  }
+  return { ok: true, accounts: accountNumbers.length, prefix, mode };
+}
+async function downloadJobs() {
+  let content = "";
+  try {
+    const info = await stat(logFile);
+    const handle = await import("node:fs/promises").then(module => module.open(logFile, "r"));
+    try {
+      const length = Math.min(info.size, 2 * 1024 * 1024);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, Math.max(0, info.size - length));
+      content = buffer.toString("utf8");
+    } finally { await handle.close(); }
+  } catch {}
+  const jobs = new Map();
+  for (const line of content.split(/\\r?\\n/)) {
+    const at = line.indexOf("DASHBOARD_EVENT:");
+    if (at < 0) continue;
+    try {
+      const event = JSON.parse(line.slice(at + "DASHBOARD_EVENT:".length));
+      if (!event.id) continue;
+      const job = jobs.get(event.id) || { id: event.id, label: event.label, account: event.account, status: "Downloading", percent: 0, detail: "", updatedAt: event.at };
+      if (event.type === "download-start") job.status = "Downloading";
+      if (event.type === "download-progress") { job.status = "Downloading"; if (event.percent !== null) job.percent = event.percent; }
+      if (event.type === "download-stage") { job.status = "Preparing"; job.detail = event.detail; }
+      if (event.type === "download-complete") { job.status = "Completed"; job.percent = 100; job.detail = event.detail; }
+      if (event.type === "download-failed") { job.status = "Failed"; job.detail = event.detail; }
+      job.updatedAt = event.at || job.updatedAt;
+      jobs.set(event.id, job);
+    } catch {}
+  }
+  return [...jobs.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 100);
+}
+
+
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", "http://127.0.0.1");
@@ -142,6 +206,13 @@ const server = createServer(async (request, response) => {
       if (!authenticated(request)) return send(response, 401, JSON.stringify({ error: "Authentication required." }), { "content-type": "application/json" });
       if (request.method === "GET" && url.pathname === "/api/overview") return send(response, 200, JSON.stringify(await overview()), { "content-type": "application/json" });
       if (request.method === "GET" && url.pathname === "/api/logs") return send(response, 200, JSON.stringify(await logs(url)), { "content-type": "application/json" });
+      if (request.method === "GET" && url.pathname === "/api/downloads") return send(response, 200, JSON.stringify({ jobs: await downloadJobs() }), { "content-type": "application/json" });
+      if (request.method === "GET" && url.pathname === "/api/settings") return send(response, 200, JSON.stringify(await readAccountSettings()), { "content-type": "application/json" });
+      if (request.method === "POST" && url.pathname === "/api/settings") {
+        requireSameOrigin(request);
+        const result = await saveAccountSettings(await readBody(request));
+        return send(response, 200, JSON.stringify(result), { "content-type": "application/json" });
+      }
       if (request.method === "GET" && url.pathname === "/api/stats") return send(response, 200, JSON.stringify({ available: false, message: "Download and command instrumentation will populate statistics in a later integration stage." }), { "content-type": "application/json" });
       return send(response, 404, JSON.stringify({ error: "Not found." }), { "content-type": "application/json" });
     }
