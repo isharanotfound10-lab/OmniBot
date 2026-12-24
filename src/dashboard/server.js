@@ -123,7 +123,7 @@ async function readAccountSettings() {
 async function saveAccountSettings(body) {
   const prefix = String(body.prefix ?? "").trim();
   const mode = String(body.mode ?? "");
-  if (!/^[^\\s]{1,3}$/.test(prefix)) throw new Error("Prefix must be 1–3 characters with no spaces.");
+  if (!/^[^\s]{1,3}$/.test(prefix)) throw new Error("Prefix must be 1–3 characters with no spaces.");
   if (!["public", "private"].includes(mode)) throw new Error("Choose Public or Private mode.");
   if (!accountNumbers.length) throw new Error("No bot accounts were provided to the dashboard.");
   for (const number of accountNumbers) {
@@ -133,7 +133,7 @@ async function saveAccountSettings(body) {
     const next = { ...saved, prefix, mode };
     await mkdir(path.dirname(file), { recursive: true });
     const temporary = file + ".tmp";
-    await writeFile(temporary, JSON.stringify(next, null, 2) + "\\n", { mode: 0o600 });
+    await writeFile(temporary, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
     await rename(temporary, file);
   }
   return { ok: true, accounts: accountNumbers.length, prefix, mode };
