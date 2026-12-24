@@ -13,7 +13,7 @@ const password = process.env.DASHBOARD_PASSWORD || "";
 const sessionSecret = process.env.DASHBOARD_SESSION_SECRET || randomBytes(32).toString("hex");
 const logFile = process.env.OMNIBOT_LOG_FILE || path.join(os.tmpdir(), "omnibot.log");
 const dataRoot = path.resolve(process.env.OMNIBOT_DATA_ROOT || path.join(root, "data"));
-const accountNumbers = (process.env.BOT_NUMBERS || "").split(",").map(value => value.replace(/\\D/g, "")).filter(value => /^\\d{8,15}$/.test(value));
+const accountNumbers = (process.env.BOT_NUMBERS || "").split(",").map(value => value.replace(/\D/g, "")).filter(value => /^\d{8,15}$/.test(value));
 const settingsFile = account => path.join(dataRoot, account, "settings.json");
 const startedAt = Date.now();
 const sessions = new Map();
