@@ -340,6 +340,48 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
           cloudflared --version
 
+      - name: Start private remote dashboard
+        env:
+          DASHBOARD_USERNAME: ${{ secrets.DASHBOARD_USERNAME }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          OMNIBOT_LOG_FILE: ${{ runner.temp }}/omnibot.log
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${DASHBOARD_USERNAME}" || ${#DASHBOARD_PASSWORD} -lt 16 ]]; then
+            echo "::warning::Remote dashboard is disabled. Configure DASHBOARD_USERNAME and DASHBOARD_PASSWORD (at least 16 characters) in repository Actions secrets."
+            exit 0
+          fi
+          DASHBOARD_PORT=4173 nohup node src/dashboard/server.js > "$RUNNER_TEMP/dashboard.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/dashboard.pid"
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/health >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then cat "$RUNNER_TEMP/dashboard.log"; echo "::error::Remote dashboard failed to start."; exit 1; fi
+          nohup cloudflared tunnel --url http://127.0.0.1:4173 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          dashboard_url=""
+          for attempt in $(seq 1 60); do
+            dashboard_url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [[ -n "$dashboard_url" ]] && break
+            sleep 2
+          done
+          if [[ -z "$dashboard_url" ]]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "::error::Cloudflare Tunnel did not provide a public URL."
+            exit 1
+          fi
+          {
+            echo "## OmniBot Remote Dashboard"
+            echo ""
+            echo "Dashboard: $dashboard_url"
+            echo ""
+            echo "Sign in using the DASHBOARD_USERNAME and DASHBOARD_PASSWORD repository secrets."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "🌐 OmniBot Remote Dashboard: $dashboard_url"
+
       - name: Run all selected bots under one supervisor
         id: supervisor
         env:
@@ -357,8 +399,9 @@ jobs:
           for number in "${numbers[@]}"; do
             rm -f "$RUNNER_TEMP/omnibot-$number-valid" "$RUNNER_TEMP/omnibot-$number-invalid"
           done
-          timeout --signal=INT --kill-after=30s 350m node scripts/bot-supervisor.js
-          status=$?
+          set -o pipefail
+          timeout --signal=INT --kill-after=30s 350m node scripts/bot-supervisor.js 2>&1 | tee "$RUNNER_TEMP/omnibot.log"
+          status=${PIPESTATUS[0]}
           if [[ "$status" -eq 124 || "$status" -eq 130 || "$status" -eq 143 ]]; then
             echo "Supervisor reached its graceful shutdown checkpoint."
             exit 0
