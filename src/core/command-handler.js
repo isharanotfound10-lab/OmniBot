@@ -24,7 +24,7 @@ export function createCommandHandler({ plugins, prefix, logger }) {
       !parsed.args.some(value => /^https?:\\/\\//i.test(value));
     const searchId = isSearch ? randomUUID() : null;
     const sendActivity = async (type, detail) => {
-      const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\\/command$/, "/event");
+      const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\/command$/, "/event");
       const token = process.env.OMNIBOT_CONTROL_TOKEN;
       if (!searchId || !endpoint || !token) return;
       try {
