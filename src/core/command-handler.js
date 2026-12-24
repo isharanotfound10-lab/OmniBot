@@ -21,7 +21,7 @@ export function createCommandHandler({ plugins, prefix, logger }) {
     const plugin = lookup.get(parsed.name);
     if (!plugin) return false;
     const isSearch = plugin.category === "download" && parsed.args.length > 0 &&
-      !parsed.args.some(value => /^https?:\\/\\//i.test(value));
+      !parsed.args.some(value => /^https?:\/\//i.test(value));
     const searchId = isSearch ? randomUUID() : null;
     const sendActivity = async (type, detail) => {
       const endpoint = process.env.OMNIBOT_CONTROL_URL?.replace(/\/command$/, "/event");
