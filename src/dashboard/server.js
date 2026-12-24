@@ -18,8 +18,8 @@ const maxBodyBytes = 4096;
 let failedLogins = 0;
 let loginBlockedUntil = 0;
 
-if (!username || username.length > 128 || password.length < 16) {
-  throw new Error("Remote dashboard requires DASHBOARD_USERNAME and a DASHBOARD_PASSWORD of at least 16 characters.");
+if (!username || username.length > 128 || !password) {
+  throw new Error("Remote dashboard requires non-empty DASHBOARD_USERNAME and DASHBOARD_PASSWORD values.");
 }
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("DASHBOARD_PORT must be between 1024 and 65535.");
 
