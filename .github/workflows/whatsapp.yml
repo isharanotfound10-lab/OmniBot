@@ -345,6 +345,9 @@ jobs:
           DASHBOARD_USERNAME: ${{ secrets.DASHBOARD_USERNAME }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           OMNIBOT_LOG_FILE: ${{ runner.temp }}/omnibot.log
+          OMNIBOT_DATA_ROOT: ${{ github.workspace }}/data
+          BOT_NUMBERS: ${{ env.BOT_NUMBERS }}
+          PREFIX: ${{ env.PREFIX }}
         shell: bash
         run: |
           set -euo pipefail
