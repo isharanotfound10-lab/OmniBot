@@ -26,7 +26,7 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
       ...process.env,
       DASHBOARD_PORT: String(port),
       DASHBOARD_USERNAME: "dashboard-test",
-      DASHBOARD_PASSWORD: "a-long-test-password-that-is-safe",
+      DASHBOARD_PASSWORD: "abc",
       DASHBOARD_SESSION_SECRET: "test-session-secret",
       OMNIBOT_LOG_FILE: logFile
     },
@@ -63,7 +63,7 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
 
   const login = await fetch(baseUrl + "/api/login", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "dashboard-test", password: "a-long-test-password-that-is-safe" })
+    body: JSON.stringify({ username: "dashboard-test", password: "abc" })
   });
   assert.equal(login.status, 200);
   cookie = login.headers.get("set-cookie").split(";")[0];
