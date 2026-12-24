@@ -87,6 +87,13 @@ test("remote dashboard protects APIs and serves live runner/log data", async t =
   assert.equal(logout.status, 200);
   const afterLogout = await fetch(baseUrl + "/api/overview", { headers: { cookie } });
   assert.equal(afterLogout.status, 401);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const failed = await fetch(baseUrl + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "wrong", password: "wrong" }) });
+    assert.equal(failed.status, 401);
+  }
+  const locked = await fetch(baseUrl + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "wrong", password: "wrong" }) });
+  assert.equal(locked.status, 429);
+  assert.equal(locked.headers.get("retry-after"), "900");
 
   const page = await fetch(baseUrl + "/");
   assert.equal(page.status, 200);
