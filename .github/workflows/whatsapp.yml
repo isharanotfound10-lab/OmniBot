@@ -348,8 +348,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${DASHBOARD_USERNAME}" || ${#DASHBOARD_PASSWORD} -lt 16 ]]; then
-            echo "::warning::Remote dashboard is disabled. Configure DASHBOARD_USERNAME and DASHBOARD_PASSWORD (at least 16 characters) in repository Actions secrets."
+          if [[ -z "${DASHBOARD_USERNAME}" || -z "${DASHBOARD_PASSWORD}" ]]; then
+            echo "::warning::Remote dashboard is disabled. Configure non-empty DASHBOARD_USERNAME and DASHBOARD_PASSWORD in repository Actions secrets."
             exit 0
           fi
           DASHBOARD_PORT=4173 nohup node src/dashboard/server.js > "$RUNNER_TEMP/dashboard.log" 2>&1 &
