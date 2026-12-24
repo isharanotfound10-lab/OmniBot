@@ -38,6 +38,17 @@ const server = createServer(async (request, response) => {
     response.writeHead(403).end("Forbidden");
     return;
   }
+  if (request.method === "POST" && request.url === "/event") {
+    try {
+      const event = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const allowed = new Set(["download-start", "download-progress", "download-complete", "download-failed", "download-stage", "search-start", "search-complete", "search-failed"]);
+      if (!allowed.has(event.type) || typeof event.id !== "string" || typeof event.label !== "string") { response.writeHead(400).end("Invalid event"); return; }
+      const safe = { id: event.id.slice(0, 80), type: event.type, label: event.label.slice(0, 180), account: String(event.account || "").slice(0, 32), percent: Number.isFinite(Number(event.percent)) ? Math.max(0, Math.min(100, Number(event.percent))) : null, detail: String(event.detail || "").slice(0, 240), at: new Date().toISOString() };
+      console.log("DASHBOARD_EVENT:" + JSON.stringify(safe));
+      response.writeHead(204).end();
+    } catch { response.writeHead(400).end("Invalid event"); }
+    return;
+  }
   if (request.method !== "POST" || request.url !== "/command") {
     response.writeHead(404).end("Not found");
     return;

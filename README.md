@@ -41,6 +41,21 @@ The supervisor workflow encrypts each bot's separate Baileys auth directory usin
 
 GitHub-hosted jobs cannot run forever; all selected bot processes run together for about **5 hours 50 minutes**, then shut down cleanly and save their encrypted sessions. Start the workflow again to continue. This is not 24/7 hosting; the bot is offline between workflow runs.
 
+## Remote dashboard (GitHub Actions)
+
+The optional mobile-first remote dashboard runs beside the WhatsApp supervisor on the same Actions runner and is exposed through a Cloudflare Quick Tunnel. It is available only while that workflow run is active.
+
+Before enabling it, add these repository Actions secrets under **Settings → Secrets and variables → Actions**:
+
+- `DASHBOARD_USERNAME`: a dedicated dashboard login name.
+- `DASHBOARD_PASSWORD`: any non-empty password you choose. Use a strong, unique password; do not reuse your GitHub or WhatsApp password.
+
+If either secret is missing or empty, the workflow leaves the dashboard disabled and continues starting OmniBot normally. The tunnel URL is written to the Actions run summary. The password is never printed by the workflow.
+
+The dashboard foundation currently provides authenticated runner overview and captured supervisor logs. Download job controls, writable settings, bot-account status and historical statistics require their respective runtime instrumentation stages; those pages explicitly report when data is not yet available and never show fabricated sample values. The dashboard does not expose a shell, session files, GitHub tokens, or WhatsApp credentials.
+
+The dashboard listens only on the runner's loopback interface. Authentication uses an HttpOnly, Secure, SameSite=Strict session cookie; API routes require an authenticated session. Because this repository is public, treat the tunnel URL and Actions logs as public information. The login password is not printed in logs; the dashboard remains protected by the separate password secret. Never share that password or grant untrusted users access to repository Actions secrets.
+
 ## Local setup
 
 Requirements: Node.js 20.11+, Python 3.12+, and a WhatsApp account with Linked Devices available.
