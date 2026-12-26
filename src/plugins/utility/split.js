@@ -114,9 +114,12 @@ export default {
         return;
       }
 
-      await sock.sendMessage(chat, {
-        text: `✂️ Split ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB) into ${parts.length} parts of up to ${(partBytes / 1024 / 1024).toFixed(1)} MB.`
-      }, { quoted: msg });
+      const splittingText = `✂️ Split ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB) into ${parts.length} parts of up to ${(partBytes / 1024 / 1024).toFixed(1)} MB.`;
+      if (status?.key) {
+        await sock.sendMessage(chat, { text: splittingText, edit: status.key });
+      } else {
+        status = await reply(splittingText);
+      }
 
       for (let index = 0; index < parts.length; index += 1) {
         const part = parts[index];
@@ -124,26 +127,18 @@ export default {
           document: { url: part.path },
           mimetype: quoted.message.mimetype || "application/octet-stream",
           fileName: part.filename,
-          caption: `📦 ${part.filename}\nPart ${index + 1}/${parts.length} · ${(part.size / 1024 / 1024).toFixed(1)} MB`
+          caption: `📦 ${part.filename}\\nPart ${index + 1}/${parts.length} · ${(part.size / 1024 / 1024).toFixed(1)} MB`
         }, { quoted: msg });
         if (!sent?.key?.id) throw new Error(`WhatsApp did not confirm part ${index + 1}/${parts.length}.`);
-        try {
-          if (status?.key) {
-            await sock.sendMessage(chat, {
-              text: `📤 Sending split parts… ${index + 1}/${parts.length}`,
-              edit: status.key
-            });
-          }
-        } catch {}
       }
 
+      const fullSize = `${(info.size / 1024 / 1024).toFixed(1)} MB`;
+      const maxPartSize = `${(partBytes / 1024 / 1024).toFixed(1)} MB`;
+      const completedText = `Splited\\n\\nName :- ${originalName}\\nSize  :- ${fullSize}\\nParts:- ${parts.length}\\n          ${maxPartSize} (maximum)`;
       if (status?.key) {
-        await sock.sendMessage(chat, {
-          text: `✅ All ${parts.length} parts of ${originalName} were sent. Join them in order to reconstruct the original document.`,
-          edit: status.key
-        });
+        await sock.sendMessage(chat, { text: completedText, edit: status.key });
       } else {
-        await reply(`✅ All ${parts.length} parts of ${originalName} were sent.`);
+        await reply(completedText);
       }
     } catch (error) {
       const message = String(error?.message || "Unknown error").slice(0, 500);
