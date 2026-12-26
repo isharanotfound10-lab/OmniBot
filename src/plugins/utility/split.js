@@ -47,7 +47,7 @@ function parsePartSize(input) {
 }
 
 function safeFilename(name) {
-  const cleaned = String(name || "document.bin").replaceAll("/", "_").replaceAll("\\\\", "_").replace(/[\\x00-\\x1f]/g, "_").trim();
+  const cleaned = path.basename(String(name || "document.bin").replaceAll("\\", "/")).replace(/[\x00-\x1f]/g, "_").trim();
   return cleaned || "document.bin";
 }
 
