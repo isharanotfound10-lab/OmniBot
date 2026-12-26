@@ -47,7 +47,7 @@ function parsePartSize(input) {
 }
 
 function safeFilename(name) {
-  const cleaned = String(name || "document.bin").replace(/[\\/\\0-\\x1f]/g, "_").trim();
+  const cleaned = String(name || "document.bin").replaceAll("/", "_").replaceAll("\\\\", "_").replace(/[\\x00-\\x1f]/g, "_").trim();
   return cleaned || "document.bin";
 }
 
@@ -103,12 +103,16 @@ export default {
 
       const parts = await writeParts(sourcePath, directory, originalName, info.size, partBytes);
       if (parts.length < 2) {
-        return sock.sendMessage(chat, {
+        await sock.sendMessage(chat, {
           document: { url: sourcePath },
           mimetype: quoted.message.mimetype || "application/octet-stream",
           fileName: originalName,
           caption: "ℹ️ This document is already smaller than the requested part size, so it was sent unchanged."
         }, { quoted: msg });
+        if (status?.key) {
+          await sock.sendMessage(chat, { text: "✅ Document sent unchanged; splitting was not needed.", edit: status.key });
+        }
+        return;
       }
 
       await sock.sendMessage(chat, {
