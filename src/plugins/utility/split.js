@@ -73,8 +73,7 @@ async function writeParts(sourcePath, directory, filename, size, partBytes) {
 
 export default {
   name: "split",
-  aliases: ["spit", "spli"],
-  category: "utility",
+    category: "utility",
   description: "Split a replied-to WhatsApp document into smaller document parts",
   async execute({ args, reply, sock, chat, msg, config }) {
     let partBytes;
