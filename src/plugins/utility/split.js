@@ -127,14 +127,14 @@ export default {
           document: { url: part.path },
           mimetype: quoted.message.mimetype || "application/octet-stream",
           fileName: part.filename,
-          caption: `📦 ${part.filename}\\nPart ${index + 1}/${parts.length} · ${(part.size / 1024 / 1024).toFixed(1)} MB`
+          caption: `📦 ${part.filename}\nPart ${index + 1}/${parts.length} · ${(part.size / 1024 / 1024).toFixed(1)} MB`
         }, { quoted: msg });
         if (!sent?.key?.id) throw new Error(`WhatsApp did not confirm part ${index + 1}/${parts.length}.`);
       }
 
       const fullSize = `${(info.size / 1024 / 1024).toFixed(1)} MB`;
       const maxPartSize = `${(partBytes / 1024 / 1024).toFixed(1)} MB`;
-      const completedText = `Splited\\n\\nName :- ${originalName}\\nSize  :- ${fullSize}\\nParts:- ${parts.length}\\n          ${maxPartSize} (maximum)`;
+      const completedText = `Splited\n\nName :- ${originalName}\nSize  :- ${fullSize}\nParts:- ${parts.length}\n          ${maxPartSize} (maximum)`;
       if (status?.key) {
         await sock.sendMessage(chat, { text: completedText, edit: status.key });
       } else {
