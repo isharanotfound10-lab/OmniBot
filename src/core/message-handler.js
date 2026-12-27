@@ -73,6 +73,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/CPORN\s*[—-]\s*search results/i, "cporn"],
           [/HentaiPRN\s*[—-]\s*search results/i, "hprn"],
           [/JAV\.GURU\s*[—-]\s*search results/i, "jguru"],
+          [/itch\\.io\\s*[—-]\\s*choose a platform/i, "itchdl"],
           [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
