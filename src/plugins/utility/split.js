@@ -125,6 +125,12 @@ export default {
       const info = await stat(sourcePath);
       if (!info.size) throw new Error("The replied document downloaded as an empty file.");
 
+      const archiveStatus = `📦 Creating RAR archive for ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB), with volumes up to ${(partBytes / 1024 / 1024).toFixed(1)} MB.`;
+      if (status?.key) {
+        await sock.sendMessage(chat, { text: archiveStatus, edit: status.key });
+      } else {
+        status = await reply(archiveStatus);
+      }
       const parts = await createRarParts(directory, originalName, partBytes);
       if (parts.length < 2) {
         await sock.sendMessage(chat, {
@@ -137,13 +143,6 @@ export default {
           await sock.sendMessage(chat, { text: "✅ Single-volume RAR archive created and sent.", edit: status.key });
         }
         return;
-      }
-
-      const splittingText = `📦 Creating ${parts.length} RAR volume(s) for ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB), up to ${(partBytes / 1024 / 1024).toFixed(1)} MB each.`;
-      if (status?.key) {
-        await sock.sendMessage(chat, { text: splittingText, edit: status.key });
-      } else {
-        status = await reply(splittingText);
       }
 
       for (let index = 0; index < parts.length; index += 1) {
