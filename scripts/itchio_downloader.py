@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect public itch.io game pages and download their publicly exposed builds."""
 import argparse
+import html
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import requests
 
 USER_AGENT = "Mozilla/5.0 (compatible; OmniBot/1.0; +https://itch.io)"
 TIMEOUT = (20, 60)
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
 
 def allowed_host(url, game_host=None):
@@ -29,84 +31,81 @@ class UploadParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack = []
-        self.anchor = None
-        self.items = []
+        self.contexts = []
+        self.anchor_stack = []
+        self.page_context = {"text": "", "anchors": []}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         classes = set((attrs.get("class") or "").split())
-        context = self.stack[-1] if self.stack else {"text": "", "anchors": []}
-        if tag == "tr" or "upload" in classes or "upload" in (attrs.get("id") or ""):
-            context = {"text": "", "anchors": []}
-        self.stack.append(context)
+        parent = self.stack[-1][1] if self.stack else self.page_context
+        is_upload = tag == "tr" or "upload" in classes or "upload" in (attrs.get("id") or "")
+        context = {"text": "", "anchors": []} if is_upload else parent
+        if is_upload:
+            self.contexts.append(context)
         if tag == "a" and attrs.get("href"):
-            self.anchor = {"href": attrs["href"], "text": "", "context": context}
-            context["anchors"].append(self.anchor)
+            anchor = {"href": attrs["href"], "text": ""}
+            context["anchors"].append(anchor)
+            self.anchor_stack.append(anchor)
+        if tag not in VOID_TAGS:
+            self.stack.append((tag, context))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
-        if tag == "a" and self.anchor:
-            self.anchor = None
-        if self.stack:
-            self.stack.pop()
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                break
+        if tag == "a" and self.anchor_stack:
+            self.anchor_stack.pop()
 
     def handle_data(self, data):
-        text = " ".join(data.split())
-        if not text:
+        value = " ".join(data.split())
+        if not value:
             return
-        if self.stack:
-            self.stack[-1]["text"] += " " + text
-        if self.anchor:
-            self.anchor["text"] += " " + text
+        context = self.stack[-1][1] if self.stack else self.page_context
+        context["text"] += " " + value
+        if self.anchor_stack:
+            self.anchor_stack[-1]["text"] += " " + value
 
     def uploads(self, base_url):
         seen = set()
         found = []
-        for context in self.stack:
-            pass
-        # Context objects are retained by anchors even after their tags close.
-        contexts = []
-        for item in self.items:
-            contexts.append(item)
-        # Collect contexts from a separate parse record populated below.
-        for context in getattr(self, "contexts", []):
+        for context in self.contexts:
             for anchor in context["anchors"]:
                 href = urljoin(base_url, anchor["href"])
                 if "/file/" not in urlparse(href).path or href in seen:
                     continue
                 seen.add(href)
-                found.append((href, (context["text"] + " " + anchor["text"]).strip()))
+                label = (context["text"] + " " + anchor["text"]).strip()
+                found.append((href, label))
         return found
 
 
 def inspect_page(url):
     parsed = urlparse(url)
-    if parsed.scheme != "https" or not (parsed.hostname == "itch.io" or parsed.hostname.endswith(".itch.io")):
+    if parsed.scheme != "https" or not parsed.hostname or not (
+        parsed.hostname == "itch.io" or parsed.hostname.endswith(".itch.io")
+    ):
         raise ValueError("The game page must be hosted on itch.io.")
+
     response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
     response.raise_for_status()
     if not allowed_host(response.url, parsed.hostname):
         raise ValueError("itch.io redirected to an unsupported host.")
-    html = response.text
-    title_match = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
-    title = re.sub(r"\s+", " ", title_match.group(1)).strip() if title_match else parsed.path.strip("/") or parsed.hostname
+
+    title_match = re.search(r"<title[^>]*>(.*?)</title>", response.text, re.I | re.S)
+    title = html.unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else parsed.path.strip("/") or parsed.hostname
     title = re.sub(r"<[^>]+>", "", title)
+
     parser = UploadParser()
-    parser.contexts = []
-    # The upload rows are parsed as retained contexts; the stack shares context
-    # dictionaries for descendants and each upload block gets its own record.
-    original_start = parser.handle_starttag
-    def start(tag, attrs):
-        attrs_dict = dict(attrs)
-        classes = set((attrs_dict.get("class") or "").split())
-        is_context = tag == "tr" or "upload" in classes or "upload" in (attrs_dict.get("id") or "")
-        original_start(tag, attrs)
-        if is_context:
-            parser.contexts.append(parser.stack[-1])
-    parser.handle_starttag = start
-    parser.feed(html)
+    parser.feed(response.text)
     files = []
-    for href, context in parser.uploads(response.url):
-        combined = context.lower()
+    for href, label in parser.uploads(response.url):
+        combined = label.lower()
         if re.search(r"\b(android|apk)\b", combined):
             platform = "android"
         elif re.search(r"\b(linux|ubuntu|debian|appimage)\b", combined):
@@ -117,20 +116,26 @@ def inspect_page(url):
             continue
         if not allowed_host(href, parsed.hostname):
             continue
-        name_match = re.search(r"(?:filename=|/)([^/?#]+?)(?:\?|$)", href)
-        filename_match = re.search(r"([A-Za-z0-9_. -]+\.(?:zip|rar|7z|exe|apk|appimage|deb|rpm|tar\.gz))", context, re.I)
-        filename = filename_match.group(1).strip() if filename_match else (requests.utils.unquote(name_match.group(1)) if name_match else platform + "-download")
+
+        path_name = urlparse(href).path.rstrip("/").split("/")[-1]
+        name_match = re.search(r"([A-Za-z0-9_. -]+\.(?:zip|rar|7z|exe|apk|appimage|deb|rpm|tar\.gz))", label, re.I)
+        filename = name_match.group(1).strip() if name_match else path_name
         if filename in ("file", "download") or filename.isdigit() or len(filename) > 180:
             filename = platform + "-download"
+        size_match = re.search(r"\b\d+(?:\.\d+)?\s*(?:mb|gb|kb)\b", label, re.I)
         files.append({
             "platform": platform,
             "url": href,
             "filename": filename,
-            "size_label": "size listed on itch.io" if not re.search(r"\b\d+(?:\.\d+)?\s*(?:mb|gb|kb)\b", context, re.I) else re.search(r"\b\d+(?:\.\d+)?\s*(?:mb|gb|kb)\b", context, re.I).group(0),
+            "size_label": size_match.group(0) if size_match else "size not listed",
             "mimetype": "application/octet-stream"
         })
+
     if not files:
-        raise ValueError("No public Windows, Android, or Linux file links were detected. The page may require a purchase, login, or a browser-only download flow.")
+        raise ValueError(
+            "No public Windows, Android, or Linux file links were detected. "
+            "The page may require a purchase, login, or a browser-only download flow."
+        )
     return {"game": {"title": title}, "files": files}
 
 
@@ -139,13 +144,20 @@ def download_file(url, output):
         raise ValueError("The download link is not on itch.io or itch.zone.")
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with requests.get(url, headers={"User-Agent": USER_AGENT, "Referer": url}, stream=True, allow_redirects=True, timeout=TIMEOUT) as response:
+    with requests.get(
+        url,
+        headers={"User-Agent": USER_AGENT, "Referer": url},
+        stream=True,
+        allow_redirects=True,
+        timeout=TIMEOUT
+    ) as response:
         response.raise_for_status()
         if not allowed_host(response.url):
             raise ValueError("The download redirected to an unsupported host.")
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
         if "text/html" in content_type:
             raise ValueError("itch.io returned a webpage instead of a public file download.")
+
         temporary = output.with_name(output.name + ".part")
         try:
             with open(temporary, "wb") as target:
@@ -170,10 +182,7 @@ def main():
     download.add_argument("output")
     args = parser.parse_args()
     try:
-        if args.command == "list":
-            result = inspect_page(args.url)
-        else:
-            result = download_file(args.url, args.output)
+        result = inspect_page(args.url) if args.command == "list" else download_file(args.url, args.output)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as exc:
