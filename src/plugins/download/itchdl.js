@@ -38,7 +38,7 @@ function runPython(args) {
 function buildMenu(game, files) {
   const platforms = ["windows", "android", "linux"];
   const labels = { windows: "🪟 Windows", android: "🤖 Android", linux: "🐧 Linux" };
-  const lines = [`🎮 ${game.title || "itch.io game"} — choose a platform`, ""];
+  const lines = ["itch.io — choose a platform", "", `🎮 ${game.title || "itch.io game"}`, ""];
   const options = [];
   for (const platform of platforms) {
     const matches = files.filter(file => file.platform === platform);
