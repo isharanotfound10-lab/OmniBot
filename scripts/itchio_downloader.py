@@ -118,7 +118,7 @@ def inspect_page(url):
         if not allowed_host(href, parsed.hostname):
             continue
         name_match = re.search(r"(?:filename=|/)([^/?#]+?)(?:\?|$)", href)
-        filename_match = re.search(r"([A-Za-z0-9_. -]+\\.(?:zip|rar|7z|exe|apk|appimage|deb|rpm|tar\\.gz))", context, re.I)
+        filename_match = re.search(r"([A-Za-z0-9_. -]+\.(?:zip|rar|7z|exe|apk|appimage|deb|rpm|tar\.gz))", context, re.I)
         filename = filename_match.group(1).strip() if filename_match else (requests.utils.unquote(name_match.group(1)) if name_match else platform + "-download")
         if filename in ("file", "download") or filename.isdigit() or len(filename) > 180:
             filename = platform + "-download"
