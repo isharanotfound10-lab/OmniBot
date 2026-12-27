@@ -63,6 +63,21 @@ jobs:
             sudo install -m 0755 "$binary" /usr/local/bin/N_m3u8DL-RE
           fi
 
+      - name: Install RAR archiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          rar_dir="$RUNNER_TEMP/rar"
+          mkdir -p "$rar_dir"
+          archive="$rar_dir/rarlinux-x64-723.tar.gz"
+          curl -fsSL "https://www.rarlab.com/rar/rarlinux-x64-723.tar.gz" -o "$archive"
+          echo "759b4b6aa0d9f77131882162951193f3a0e54bf60e1d8dc4255aa308accab588  $archive" | sha256sum --check -
+          tar -xzf "$archive" -C "$rar_dir"
+          rar_binary="$(find "$rar_dir" -type f -name rar -print -quit)"
+          test -n "$rar_binary"
+          sudo install -m 0755 "$rar_binary" /usr/local/bin/rar
+          rar -iver
+
       - name: Read and validate bot accounts
         id: config
         env:
