@@ -88,7 +88,7 @@ def inspect_page(url):
         raise ValueError("itch.io redirected to an unsupported host.")
     html = response.text
     title_match = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
-    title = re.sub(r"\\s+", " ", title_match.group(1)).strip() if title_match else parsed.path.strip("/") or parsed.hostname
+    title = re.sub(r"\s+", " ", title_match.group(1)).strip() if title_match else parsed.path.strip("/") or parsed.hostname
     title = re.sub(r"<[^>]+>", "", title)
     parser = UploadParser()
     parser.contexts = []
@@ -107,25 +107,26 @@ def inspect_page(url):
     files = []
     for href, context in parser.uploads(response.url):
         combined = context.lower()
-        if re.search(r"\\b(android|apk)\\b", combined):
+        if re.search(r"\b(android|apk)\b", combined):
             platform = "android"
-        elif re.search(r"\\b(linux|ubuntu|debian|appimage)\\b", combined):
+        elif re.search(r"\b(linux|ubuntu|debian|appimage)\b", combined):
             platform = "linux"
-        elif re.search(r"\\b(windows|win32|win64|\\.exe)\\b", combined):
+        elif re.search(r"\b(windows|win32|win64|\.exe)\b", combined):
             platform = "windows"
         else:
             continue
         if not allowed_host(href, parsed.hostname):
             continue
-        name_match = re.search(r"(?:filename=|/)([^/?#]+?)(?:\\?|$)", href)
-        filename = requests.utils.unquote(name_match.group(1)) if name_match else platform + "-download"
-        if filename in ("file", "download") or len(filename) > 180:
+        name_match = re.search(r"(?:filename=|/)([^/?#]+?)(?:\?|$)", href)
+        filename_match = re.search(r"([A-Za-z0-9_. -]+\\.(?:zip|rar|7z|exe|apk|appimage|deb|rpm|tar\\.gz))", context, re.I)
+        filename = filename_match.group(1).strip() if filename_match else (requests.utils.unquote(name_match.group(1)) if name_match else platform + "-download")
+        if filename in ("file", "download") or filename.isdigit() or len(filename) > 180:
             filename = platform + "-download"
         files.append({
             "platform": platform,
             "url": href,
             "filename": filename,
-            "size_label": "size listed on itch.io" if not re.search(r"\\b\\d+(?:\\.\\d+)?\\s*(?:mb|gb|kb)\\b", context, re.I) else re.search(r"\\b\\d+(?:\\.\\d+)?\\s*(?:mb|gb|kb)\\b", context, re.I).group(0),
+            "size_label": "size listed on itch.io" if not re.search(r"\b\d+(?:\.\d+)?\s*(?:mb|gb|kb)\b", context, re.I) else re.search(r"\b\d+(?:\.\d+)?\s*(?:mb|gb|kb)\b", context, re.I).group(0),
             "mimetype": "application/octet-stream"
         })
     if not files:
