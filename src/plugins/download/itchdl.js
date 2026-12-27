@@ -15,8 +15,8 @@ const SPLIT_THRESHOLD = Math.floor(1.8 * 1024 * 1024 * 1024);
 const PART_BYTES = 1024 * 1024 * 1024;
 
 function extractUrl(input) {
-  const markdown = input.match(/\\]\\((https?:\\/\\/[^)\\s]+)\\)/i);
-  const plain = input.match(/https?:\\/\\/[^\\s<>\\]]+/i);
+  const markdown = input.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  const plain = input.match(/https?:\/\/[^\s<>\]]+/i);
   return (markdown?.[1] || plain?.[0] || "").replace(/[),.]+$/, "");
 }
 
@@ -71,7 +71,7 @@ async function splitFile(filePath, directory, filename, size) {
 
 async function handleReply(ctx, stateKey, current, answer) {
   const { reply, sock, chat, msg, config } = ctx;
-  if (!/^\\d+$/.test(answer)) return reply("❌ Reply with one of the platform numbers.");
+  if (!/^\d+$/.test(answer)) return reply("❌ Reply with one of the platform numbers.");
   const selected = current.options[Number(answer) - 1];
   if (!selected) return reply(`❌ Choose a platform from 1 to ${current.options.length}.`);
   pending.delete(stateKey);
