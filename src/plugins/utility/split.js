@@ -1,5 +1,7 @@
 import { downloadContentFromMessage } from "@whiskeysockets/baileys";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createWriteStream } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -51,22 +53,45 @@ function safeFilename(name) {
   return cleaned || "document.bin";
 }
 
-function partName(filename, index, total) {
-  const ext = path.extname(filename);
-  const stem = ext ? filename.slice(0, -ext.length) : filename;
-  return `${stem} ${index}(${total})${ext}`;
+function runRar(directory, archiveName, originalName, partBytes) {
+  return new Promise((resolve, reject) => {
+    const args = [
+      "a",
+      "-ma5",
+      "-m0",
+      "-idq",
+      "-y",
+      `-v${partBytes}b`,
+      archiveName,
+      originalName
+    ];
+    const child = spawn("rar", args, { cwd: directory, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk.toString(); });
+    child.stderr.on("data", chunk => { output += chunk.toString(); });
+    child.once("error", error => reject(new Error(`Could not start RAR archiver: ${error.message}`)));
+    child.once("close", code => {
+      if (code === 0) resolve();
+      else reject(new Error(`RAR archiving failed (exit ${code}). ${output.trim().slice(-400)}`));
+    });
+  });
 }
 
-async function writeParts(sourcePath, directory, filename, size, partBytes) {
-  const total = Math.ceil(size / partBytes);
+async function createRarParts(directory, filename, partBytes) {
+  const ext = path.extname(filename);
+  const stem = ext ? filename.slice(0, -ext.length) : filename;
+  const archiveName = `${stem}.rar`;
+  await runRar(directory, archiveName, filename, partBytes);
+  const names = (await readdir(directory))
+    .filter(name => name === archiveName || (name.startsWith(`${stem}.part`) && name.endsWith(".rar")))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!names.length) throw new Error("RAR completed but no archive volumes were created.");
   const parts = [];
-  for (let index = 0; index < total; index += 1) {
-    const start = index * partBytes;
-    const end = Math.min(size - 1, start + partBytes - 1);
-    const name = partName(filename, index + 1, total);
-    const output = path.join(directory, name);
-    await pipeline(createReadStream(sourcePath, { start, end }), createWriteStream(output));
-    parts.push({ path: output, filename: name, size: end - start + 1 });
+  for (const name of names) {
+    const filePath = path.join(directory, name);
+    const info = await stat(filePath);
+    if (!info.size) throw new Error(`RAR created an empty volume: ${name}`);
+    parts.push({ path: filePath, filename: name, size: info.size });
   }
   return parts;
 }
@@ -74,7 +99,7 @@ async function writeParts(sourcePath, directory, filename, size, partBytes) {
 export default {
   name: "split",
     category: "utility",
-  description: "Split a replied-to WhatsApp document into smaller document parts",
+  description: "Create multi-volume RAR archives from a replied-to WhatsApp document",
   async execute({ args, reply, sock, chat, msg, config }) {
     let partBytes;
     try {
@@ -86,7 +111,7 @@ export default {
 
     const quoted = getQuotedDocument(msg);
     if (!quoted) {
-      return reply("📦 Reply to a document with .split 100 or .split 100MB. The number is the maximum size of each part; plain numbers mean MB.");
+      return reply("📦 Reply to a document with .split 100 or .split 100MB. Creates RAR volumes; plain numbers mean MB.");
     }
 
     const directory = await mkdtemp(path.join(config?.tempDir || os.tmpdir(), "omnibot-split-"));
@@ -100,21 +125,21 @@ export default {
       const info = await stat(sourcePath);
       if (!info.size) throw new Error("The replied document downloaded as an empty file.");
 
-      const parts = await writeParts(sourcePath, directory, originalName, info.size, partBytes);
+      const parts = await createRarParts(directory, originalName, partBytes);
       if (parts.length < 2) {
         await sock.sendMessage(chat, {
-          document: { url: sourcePath },
-          mimetype: quoted.message.mimetype || "application/octet-stream",
-          fileName: originalName,
-          caption: "ℹ️ This document is already smaller than the requested part size, so it was sent unchanged."
+          document: { url: parts[0].path },
+          mimetype: "application/vnd.rar",
+          fileName: parts[0].filename,
+          caption: "📦 Created a single-volume RAR archive."
         }, { quoted: msg });
         if (status?.key) {
-          await sock.sendMessage(chat, { text: "✅ Document sent unchanged; splitting was not needed.", edit: status.key });
+          await sock.sendMessage(chat, { text: "✅ Single-volume RAR archive created and sent.", edit: status.key });
         }
         return;
       }
 
-      const splittingText = `✂️ Split ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB) into ${parts.length} parts of up to ${(partBytes / 1024 / 1024).toFixed(1)} MB.`;
+      const splittingText = `📦 Creating ${parts.length} RAR volume(s) for ${originalName} (${(info.size / 1024 / 1024).toFixed(1)} MB), up to ${(partBytes / 1024 / 1024).toFixed(1)} MB each.`;
       if (status?.key) {
         await sock.sendMessage(chat, { text: splittingText, edit: status.key });
       } else {
@@ -125,7 +150,7 @@ export default {
         const part = parts[index];
         const sent = await sock.sendMessage(chat, {
           document: { url: part.path },
-          mimetype: quoted.message.mimetype || "application/octet-stream",
+          mimetype: "application/vnd.rar",
           fileName: part.filename,
           caption: `📦 ${part.filename}\nPart ${index + 1}/${parts.length} · ${(part.size / 1024 / 1024).toFixed(1)} MB`
         }, { quoted: msg });
