@@ -76,14 +76,23 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
-          const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r\n]+)\s*$/gm)];
+          const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r
+]+)\s*$/gm)];
           const chosen = branchChoices.find(([, number]) => Number(number) === Number(selection));
           if (chosen) text = activePrefix + "runbranch " + chosen[2].trim();
         }
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = route[1] === "jhd" ? activePrefix + "jhd " + selection : activePrefix + route[1] + " reply " + selection;
       }
-      if (!text.startsWith(activePrefix)) {\n        const reply = async (content, options = {}) =>\n          sock.sendMessage(chat, { text: String(content), ...options }, { quoted: msg });\n        if (owner && pendingMessageHandler) {\n          const handled = await pendingMessageHandler({ msg, chat, sender, owner, sock, config, reply });\n          if (handled) continue;\n        }\n        continue;\n      }
+      if (!text.startsWith(activePrefix)) {
+        const reply = async (content, options = {}) =>
+          sock.sendMessage(chat, { text: String(content), ...options }, { quoted: msg });
+        if (owner && pendingMessageHandler) {
+          const handled = await pendingMessageHandler({ msg, chat, sender, owner, sock, config, reply });
+          if (handled) continue;
+        }
+        continue;
+      }
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
 
