@@ -163,6 +163,11 @@ export async function handlePendingMessage({ msg, chat, sender, owner, sock, con
   const key = chat + ":" + sender;
   const session = pending.get(key);
   if (!session) return false;
+  if (Date.now() - session.createdAt > 15 * 60 * 1000) {
+    pending.delete(key);
+    await reply("⌛ Cookie session expired. Reply to the cookie file with .download again.");
+    return true;
+  }
   if (!owner) return false;
   const urls = extractUrls(messageText(msg));
   if (!urls.length) {
