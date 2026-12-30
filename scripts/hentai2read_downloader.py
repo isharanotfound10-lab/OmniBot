@@ -13,9 +13,21 @@ SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8"})
 
 def get(url, stream=False):
-    r = SESSION.get(url, timeout=50, stream=stream)
-    r.raise_for_status()
-    return r
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            r = SESSION.get(url, timeout=(15, 50), stream=stream)
+            r.raise_for_status()
+            return r
+        except requests.RequestException as exc:
+            last_error = exc
+            try:
+                r.close()
+            except (NameError, UnboundLocalError):
+                pass
+            if attempt < 3:
+                time.sleep(attempt * 1.5)
+    raise RuntimeError(f"Request failed after 3 attempts: {last_error}")
 
 def clean(value):
     value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(value))
@@ -162,7 +174,12 @@ def main():
             if f.is_file(): z.write(f,f.relative_to(work).as_posix())
     print(f"DONE: {total} page(s) across {len(listing)} chapter(s).")
     print(f"ZIP: {archive}")
-    if failures: print(f"WARNING: {len(failures)} page/chapter issue(s).")
+    if failures:
+        print(f"WARNING: {len(failures)} page/chapter issue(s).")
+        for detail in failures[:12]:
+            print(f"  FAILED: {detail}")
+        if len(failures) > 12:
+            print(f"  ... and {len(failures) - 12} more issue(s).")
 if __name__ == "__main__":
     try: main()
     except Exception as exc: print(f"ERROR: {exc}", file=sys.stderr); raise SystemExit(1)
