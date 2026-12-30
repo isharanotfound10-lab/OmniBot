@@ -26,7 +26,7 @@ function matchesOwnerNumber(jid, ownerNumbers) {
   return owners.some(owner => number === String(owner || "").replace(/\D/g, ""));
 }
 
-export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger, messageCache }) {
+export function createMessageHandler({ sock, commandHandler, rateLimiter, config, logger, messageCache, pendingMessageHandler }) {
   return async function onMessage({ messages, type }) {
     if (type !== "notify" && type !== "append") return;
     try {
@@ -83,7 +83,15 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
         const route = routes.find(([pattern]) => pattern.test(quotedText));
         if (route) text = route[1] === "jhd" ? activePrefix + "jhd " + selection : activePrefix + route[1] + " reply " + selection;
       }
-      if (!text.startsWith(activePrefix)) continue;
+      if (!text.startsWith(activePrefix)) {
+        const reply = async (content, options = {}) =>
+          sock.sendMessage(chat, { text: String(content), ...options }, { quoted: msg });
+        if (owner && pendingMessageHandler) {
+          const handled = await pendingMessageHandler({ msg, chat, sender, owner, sock, config, reply });
+          if (handled) continue;
+        }
+        continue;
+      }
       if (!owner && settings.blocked?.includes(sender)) continue;
       if (!owner && settings.mode === "private") continue;
 
