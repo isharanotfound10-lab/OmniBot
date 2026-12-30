@@ -1,6 +1,9 @@
 name: OmniBot WhatsApp
 
 on:
+  push:
+    branches:
+      - feature/h2r-series-zip
   workflow_dispatch:
     inputs:
       accounts:
