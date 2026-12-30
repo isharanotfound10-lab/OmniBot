@@ -180,6 +180,12 @@ jobs:
           npm install --no-audit --no-fund
           python -m pip install -r requirements-download.txt
 
+      - name: Validate bot and Hentai2Read downloader
+        run: |
+          npm test
+          npm run check
+          python -m py_compile scripts/hentai2read_downloader.py
+
       - name: Cache Telegram Local Bot API Server
         if: inputs.telegram_bot
         uses: actions/cache@v4
