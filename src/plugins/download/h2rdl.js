@@ -27,8 +27,16 @@ function runDownloader(url, outputDir, onProgress) {
       for (const line of lines) onProgress?.(line);
     });
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-    child.on("error", reject);
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error("Hentai2Read download exceeded the 2-hour time limit."));
+    }, 2 * 60 * 60 * 1000);
+    child.on("error", error => {
+      clearTimeout(timeout);
+      reject(error);
+    });
     child.on("close", code => {
+      clearTimeout(timeout);
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error((stderr || stdout || ("Downloader exited with code " + code)).trim()));
     });
