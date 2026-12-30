@@ -76,8 +76,7 @@ export function createMessageHandler({ sock, commandHandler, rateLimiter, config
           [/JAVHD\s*[—-]\s*(?:choose a quality|search results)/i, "jhd"]
         ];
         if (/OmniBot branch selection/i.test(quotedText)) {
-          const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r
-]+)\s*$/gm)];
+          const branchChoices = [...quotedText.matchAll(/^\s*(\d+)\.\s+([^\r\n]+)\s*$/gm)];
           const chosen = branchChoices.find(([, number]) => Number(number) === Number(selection));
           if (chosen) text = activePrefix + "runbranch " + chosen[2].trim();
         }
