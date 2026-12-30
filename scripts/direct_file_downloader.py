@@ -642,12 +642,16 @@ def main() -> int:
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("--connections", type=int, default=MAX_CONNECTIONS)
     parser.add_argument("--referer", help="Optional public source-page URL sent as the HTTP Referer")
-    parser.add_argument("--cookies-json", help="JSON array of cookies scoped to the selected media URL")\n    parser.add_argument("--cookies-file", help="Path to a temporary JSON cookie file (keeps secrets out of process arguments)")
+    parser.add_argument("--cookies-json", help="JSON array of cookies scoped to the selected media URL")
+    parser.add_argument("--cookies-file", help="Path to a temporary JSON cookie file (keeps secrets out of process arguments)")
     args = parser.parse_args()
     if not 1 <= args.connections <= MAX_CONNECTIONS:
         parser.error("--connections must be between 1 and 128")
     try:
-        if args.cookies_json and args.cookies_file:\n            raise ValueError("Use only one cookie input option.")\n        cookies = (json.loads(Path(args.cookies_file).read_text(encoding="utf-8"))\n                   if args.cookies_file else (json.loads(args.cookies_json) if args.cookies_json else None))
+        if args.cookies_json and args.cookies_file:
+            raise ValueError("Use only one cookie input option.")
+        cookies = (json.loads(Path(args.cookies_file).read_text(encoding="utf-8"))
+                   if args.cookies_file else (json.loads(args.cookies_json) if args.cookies_json else None))
         if cookies is not None and not isinstance(cookies, list):
             raise ValueError("--cookies-json must contain a JSON array.")
         result = download_with_fallback(args.url, Path(args.output), args.connections, args.referer, cookies)
