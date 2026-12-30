@@ -15,16 +15,15 @@ SESSION.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)
 def get(url, stream=False):
     last_error = None
     for attempt in range(1, 4):
+        response = None
         try:
-            r = SESSION.get(url, timeout=(15, 50), stream=stream)
-            r.raise_for_status()
-            return r
+            response = SESSION.get(url, timeout=(15, 50), stream=stream)
+            response.raise_for_status()
+            return response
         except requests.RequestException as exc:
             last_error = exc
-            try:
-                r.close()
-            except (NameError, UnboundLocalError):
-                pass
+            if response is not None:
+                response.close()
             if attempt < 3:
                 time.sleep(attempt * 1.5)
     raise RuntimeError(f"Request failed after 3 attempts: {last_error}")
