@@ -30,7 +30,8 @@ async function main() {
     config,
     createMessageHandler: sock => createMessageHandler({
       sock,
-      commandHandler: context => commandHandler({ ...context, plugins, config }),\n      pendingMessageHandler: context => plugins.find(plugin => typeof plugin.handlePendingMessage === "function")?.handlePendingMessage(context) || false,
+      commandHandler: context => commandHandler({ ...context, plugins, config }),
+      pendingMessageHandler: context => plugins.find(plugin => typeof plugin.handlePendingMessage === "function")?.handlePendingMessage(context) || false,
       rateLimiter,
       messageCache,
       config,
