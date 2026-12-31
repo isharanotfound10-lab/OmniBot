@@ -1,0 +1,49 @@
+name: Build Telegram Local Bot API Bundle
+
+on:
+  push:
+    branches: [telegram-file-bridge]
+    paths:
+      - ".github/workflows/build-telegram-api-bundle.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Linux x64 Telegram Bot API bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake gperf libssl-dev zlib1g-dev
+
+      - name: Build Telegram Local Bot API Server
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/telegram-bot-api-src"
+          install_dir="$RUNNER_TEMP/telegram-api-install"
+          git clone --depth 1 --recursive https://github.com/tdlib/telegram-bot-api.git "$source_dir"
+          cmake -S "$source_dir" -B "$source_dir/build" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$install_dir"
+          cmake --build "$source_dir/build" --target install --parallel 2
+          test -x "$install_dir/bin/telegram-bot-api"
+          "$install_dir/bin/telegram-bot-api" --version || true
+          mkdir -p "$RUNNER_TEMP/telegram-api-release"
+          tar -czf "$RUNNER_TEMP/telegram-api-release/telegram-bot-api-linux-x64.tar.gz" \
+            -C "$install_dir" .
+          sha256sum "$RUNNER_TEMP/telegram-api-release/telegram-bot-api-linux-x64.tar.gz"
+
+      - name: Publish precompiled bundle
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: telegram-bot-api-linux-x64-v1
+          name: Telegram Local Bot API Server (Linux x64)
+          body: Precompiled Telegram Local Bot API Server for Ubuntu GitHub Actions runners. Rebuild this release asset by rerunning this workflow.
+          files: ${{ runner.temp }}/telegram-api-release/telegram-bot-api-linux-x64.tar.gz
+          overwrite_files: true
+          fail_on_unmatched_files: true

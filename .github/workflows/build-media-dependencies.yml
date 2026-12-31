@@ -1,0 +1,45 @@
+name: Build Media Dependencies Bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install media tools and download package dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y aria2 ffmpeg
+          sudo apt-get install --download-only --reinstall -y aria2 ffmpeg
+          mkdir -p bundle/debs bundle/hls
+          sudo cp /var/cache/apt/archives/*.deb bundle/debs/ 2>/dev/null || true
+
+      - name: Download verified parallel HLS downloader
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="v0.6.0-beta"
+          archive="N_m3u8DL-RE_${version}_linux-x64_20260629.tar.gz"
+          curl -fsSL "https://github.com/nilaoda/N_m3u8DL-RE/releases/download/${version}/${archive}" -o "/tmp/$archive"
+          echo "2ebcd450594a08c0de0bcd502a80c5d3f89a702a0fa6604199527bb8d6eee4db  /tmp/$archive" | sha256sum --check -
+          tar -xzf "/tmp/$archive" -C bundle/hls
+          binary="$(find bundle/hls -type f -name 'N_m3u8DL-RE' -print -quit)"
+          test -n "$binary"
+          install -m 0755 "$binary" bundle/N_m3u8DL-RE
+          rm -rf bundle/hls
+
+      - name: Create and publish versioned bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf omnibot-media-dependencies-linux-x64.tar.gz -C bundle .
+          gh release view media-dependencies-v1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create media-dependencies-v1 --repo "$GITHUB_REPOSITORY" --title "OmniBot media dependencies v1" --notes "Prebuilt Ubuntu x64 media dependencies for OmniBot Actions."
+          gh release upload media-dependencies-v1 omnibot-media-dependencies-linux-x64.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
